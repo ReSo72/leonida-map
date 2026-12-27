@@ -76,6 +76,8 @@
 #define NAMES 1024
 #define TEXT_LEN 1024
 #define MARKS "/data/leonida-web/marks.bin" /* a digit for each place, then each secret: 1 starred, 2 found */
+#define PICS "/data/leonida-web/pics" /* pictures of the game that the page asked for, one file each */
+#define PIC_MAX 0x100000u /* the largest is 512 x 256: 128 KB */
 #define NOTES "/data/leonida-web/notes.json" /* pins and missions seen, written by the page */
 #define NOTES_MAX 32768
 #define PAGE "/data/leonida-web/page.html" /* a newer page than the built-in one, so a new look needs no restart */
@@ -832,6 +834,87 @@ static int save_notes(const char *b, size_t n)
 	return ok;
 }
 
+/* A texture that the game has loaded, as "LPIC", width, height and its blocks from left to right. The game keeps them as the
+ * graphics chip wants them: in squares of 64 KB, and in those along a curve. Only the kind that its pictures have:
+ * BC7, one level, standard 64 KB squares. */
+static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
+{
+	enum { SIDE = 64, UNIT = 16, SQUARE = SIDE * SIDE * UNIT };
+	uint8_t t[0x80], again[0x80];
+	uint32_t chip[4];
+	uint64_t data, chip_at;
+	uint16_t size[2];
+	uint32_t bytes;
+	*why = "The picture could not be read.";
+	if (rd(pid, at, t, sizeof t)) return NULL;
+	memcpy(&data, t + 0x18, 8), memcpy(&size, t + 0x38, 4), memcpy(&bytes, t + 0x54, 4), memcpy(&chip_at, t + 0x78, 8);
+	if (rd(pid, chip_at, chip, sizeof chip)) return NULL;
+	const uint32_t w = (size[0] + 3u) / 4, h = (size[1] + 3u) / 4, across = (w + SIDE - 1) / SIDE, down = (h + SIDE - 1) / SIDE;
+	const uint32_t levels = chip[3] >> 16 & 15, order = chip[3] >> 20 & 31;
+	if (!w || !h || (t[0x3f] != 98 && t[0x3f] != 99) || levels || order != 9 || bytes > PIC_MAX || bytes != across * down * SQUARE) {
+		klog_printf("[leonida-web] picture of another kind: %ux%u, format %u, %u levels, order %u, %u bytes\n", size[0], size[1], t[0x3f], levels, order, bytes);
+		return *why = "This kind of picture is not supported.", NULL;
+	}
+	uint8_t *raw = malloc(bytes);
+	char *out = malloc(8 + (size_t)w * h * UNIT);
+	int ok = raw && out;
+	for (uint32_t o = 0; ok && o < bytes; o += 0x4000) ok = !rd(pid, data + o, raw + o, 0x4000);
+	/* still the same one, so the game did not put something else there meanwhile */
+	ok = ok && !rd(pid, at, again, sizeof again) && !memcmp(t, again, sizeof t);
+	if (ok) {
+		memcpy(out, "LPIC", 4), memcpy(out + 4, size, 4);
+		for (uint32_t y = 0; y < h; y++)
+			for (uint32_t x = 0; x < w; x++) {
+				uint32_t i = (y & 3) | (x & 3) << 2; /* then the bits of y and x in turn */
+				for (int b = 2; b < 6; b++) i |= (y >> b & 1) << (2 * b) | (x >> b & 1) << (2 * b + 1);
+				memcpy(out + 8 + (size_t)(y * w + x) * UNIT, raw + ((size_t)(y / SIDE * across + x / SIDE) * SIDE * SIDE + i) * UNIT, UNIT);
+			}
+		*n = 8 + (size_t)w * h * UNIT;
+	} else free(out), out = NULL;
+	free(raw);
+	return out;
+}
+/* From the console's own copies, or else from the game: the menu has it loaded, which takes a few frames. */
+static char *get_picture(uint64_t name, size_t *n, const char **why)
+{
+	char file[96], what[32];
+	snprintf(file, sizeof file, PICS "/%016lx", (unsigned long)name);
+	char *b = read_file(file, 8 + PIC_MAX, n);
+	if (b && *n > 8 && !memcmp(b, "LPIC", 4)) return b;
+	free(b), b = NULL;
+	snprintf(what, sizeof what, "0x%lx", (unsigned long)name);
+	for (int i = 0; i < 40 && !b; i++) {
+		int pid, has_pos;
+		float p[4];
+		const char *need;
+		size_t k = 0;
+		char *json = NULL;
+		uint64_t at = 0;
+		pthread_mutex_lock(&game_lock);
+		*why = "The game or its menu is not ready.";
+		if (find_menu(&pid, &need, p, &has_pos) == OL_MENU && (json = ol_ask("picture", what, &k, why))) {
+			const char *t = strstr(json, "\"texture\":\"0x");
+			at = t ? strtoul(t + 13, NULL, 16) : 0;
+			*why = t ? "The game has no such picture." : "The menu did not give a picture.";
+			if (!t) i = 40;
+			if (at) b = read_picture(pid, at, n, why), i = 40;
+		} else i = 40;
+		pthread_mutex_unlock(&game_lock);
+		free(json);
+		if (!b && i < 40) usleep(50000);
+	}
+	if (!b) return NULL;
+	char part[104];
+	snprintf(part, sizeof part, "%s.new", file);
+	mkdir(PICS, 0777);
+	const int f = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+	if (f >= 0) {
+		const int ok = write(f, b, *n) == (ssize_t)*n;
+		if (close(f) || !ok || rename(part, file)) unlink(part);
+	}
+	return b;
+}
+
 static void answer(int fd, const char *code, int ok, const char *msg)
 {
 	char b[256];
@@ -925,6 +1008,19 @@ static void serve(int fd)
 			k = (size_t)snprintf(e, sizeof e, "{\"problem\":\"%s\"}", why);
 			reply(fd, "200 OK", "application/json", e, k);
 		}
+		free(b);
+		return;
+	}
+	unsigned long picture;
+	if (sscanf(q, "GET /pic?n=0x%16lx ", &picture) == 1 && picture) {
+		static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER; /* the page may ask from several tabs */
+		size_t k = 0;
+		const char *why = "";
+		pthread_mutex_lock(&one);
+		char *b = get_picture(picture, &k, &why);
+		pthread_mutex_unlock(&one);
+		if (b) reply_as(fd, "200 OK", "application/octet-stream", "private, max-age=31536000, immutable", b, k);
+		else answer(fd, "404 Not Found", 0, why);
 		free(b);
 		return;
 	}

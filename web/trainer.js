@@ -258,7 +258,8 @@ const trainer = (() => {
       link.prepend(rowIcon(row.label, title), text);
       item.append(link);
     } else {
-      const sign = rowIcon(row.label, title);
+      const use = () => change(steps, index, row);
+      const sign = row.picture ? pictures.thumb(row, title, use) : rowIcon(row.label, title);
       item.append(sign, text);
       const control = controls[row.kind]?.(item, row, (value) => change(steps, index, row, value));
       const update =
@@ -270,12 +271,12 @@ const trainer = (() => {
       update?.(row);
       item.update = update;
       if (row.kind === 'action' || row.use) {
-        const use = button('Use', `Use ${plain(row.label)}`, async () => {
-          use.disabled = true;
-          await change(steps, index, row);
-          use.disabled = false;
+        const b = button('Use', `Use ${plain(row.label)}`, async () => {
+          b.disabled = true;
+          await use();
+          b.disabled = false;
         });
-        item.append(use);
+        item.append(b);
       }
     }
     return item;

@@ -260,3 +260,60 @@ body:not(.trainer) #trainer {
     transition: none;
   }
 }
+#rows .thumb {
+  flex: none;
+  width: 104px;
+  height: 52px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--hover);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+#rows .thumb svg {
+  margin: 0;
+}
+#rows .thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#rows li:has(> .thumb)::after {
+  inset-inline-start: 132px;
+}
+#pic {
+  width: min(560px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+}
+#pic::backdrop {
+  background: #000a;
+}
+#pic img {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+  background: var(--hover);
+}
+#pic h2 {
+  margin: 16px 16px 0;
+  padding: 0;
+  border: 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+#pic .end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px;
+  border: 0;
+}

@@ -163,6 +163,9 @@ const KINDS = [
   [/^helicopters$/, 'heli'],
   [/^planes$/, 'plane'],
   [/^trains$/, 'bus'],
+  [/^animals: /, 'pawprint'],
+  [/^(main|story) characters$|^police & uniformed|^emergency services$|^gangs$|^workers: |^beach & tourists$/, 'user'],
+  [/^pedestrians: |^missions: |^compounds & |^events: |^explorables & |^arcade games$|^favourite models$/, 'user'],
 ];
 const kindIcon = (label) => KINDS.find(([words]) => words.test(label.replace(/ \(\d+\)$/, '')))?.[1];
 const ruleIcon = (label) => ROW_ICONS.find(([words]) => words.test(label))?.[1];

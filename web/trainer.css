@@ -262,6 +262,7 @@ body:not(.trainer) #trainer {
 }
 .picture {
   display: grid;
+  grid-template: 100% / 100%; /* a square one must not make the box higher */
   place-items: center;
   background: var(--hover);
   color: var(--mut);
@@ -300,6 +301,16 @@ body:not(.trainer) #trainer {
   border-top: 1px solid var(--line);
   touch-action: pan-y;
   user-select: none;
+}
+#mback {
+  padding: 0 16px 12px;
+}
+#mback[hidden] {
+  display: none;
+}
+#mback button {
+  width: 100%;
+  gap: 8px;
 }
 #stage .picture {
   height: min(50vw, 24vh);

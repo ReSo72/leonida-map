@@ -233,6 +233,7 @@ const trainer = (() => {
   /* On a touch screen, a list of things with pictures is one to pick from: the picture above it has the button. */
   let picked = 0;
   let isPicking = false;
+  let isTryingOn = false;
   const canUse = (row) => !row.missing && (row.kind === 'action' || (row.use && !controls[row.kind]));
   function pick(at) {
     const list = $('rows');
@@ -267,6 +268,32 @@ const trainer = (() => {
     $('stage').hidden = !isPicking;
   }
 
+  /* People and animals have no pictures, so they are to be tried on, with the way back always in reach. */
+  const BACK = 'Back to my character';
+  const isModels = () =>
+    page?.title === 'Favourite models' || known.get(pathText(path.slice(0, -1)))?.title === 'Model Changer';
+  function wayBack() {
+    for (let steps = path; steps.length; ) {
+      steps = steps.slice(0, -1);
+      const rows = known.get(pathText(steps))?.rows || [];
+      const index = rows.findIndex((r) => r.label === BACK && !r.missing);
+      if (index >= 0) return { steps, index, row: rows[index] };
+    }
+    return null;
+  }
+  function showBack(isSearch) {
+    const back = !isSearch && page && isModels() ? wayBack() : null;
+    $('mback').hidden = !back;
+    const b = $('mback').firstChild;
+    if (!b.children.length) b.innerHTML = phosphor('arrowcounterclockwise') + `<span>${BACK}</span>`;
+    b.onclick = async () => {
+      b.disabled = true;
+      await change(back.steps, back.index, back.row);
+      b.disabled = false;
+    };
+    return !!back;
+  }
+
   function makeRow({ steps, index, row }, at) {
     const item = document.createElement('li');
     const title = steps && known.get(pathText(steps))?.title; /* headings of search results have no steps */
@@ -297,7 +324,7 @@ const trainer = (() => {
       link.prepend(rowIcon(row.label, title), text);
       item.append(link);
     } else {
-      const sign = rowIcon(row.label, title, !!row.picture || (isPicking && canUse(row)));
+      const sign = rowIcon(row.label, title, !!row.picture || ((isPicking || isTryingOn) && canUse(row)));
       if (row.picture) pictures.watch(item, row);
       if (isPicking && canUse(row)) {
         const b = button('', '', () => pick(at));
@@ -322,7 +349,8 @@ const trainer = (() => {
       update?.(row);
       item.update = update;
       if (row.kind === 'action' || row.use) {
-        const b = button('Use', `Use ${plain(row.label)}`, async () => {
+        const verb = isTryingOn ? 'Try on' : 'Use';
+        const b = button(verb, `${verb} ${plain(row.label)}`, async () => {
           b.disabled = true;
           await change(steps, index, row);
           b.disabled = false;
@@ -353,6 +381,7 @@ const trainer = (() => {
     $('tnote').textContent = note;
     $('tnote').hidden = !note;
 
+    isTryingOn = showBack(isSearch);
     const key = JSON.stringify(
       entries.map(({ steps, index, row }) => [
         steps,
@@ -394,7 +423,7 @@ const trainer = (() => {
         searchedAll = false;
         shownKey = '';
         $('rows').replaceChildren();
-        $('stage').hidden = true;
+        $('stage').hidden = $('mback').hidden = true;
         path.length = 0;
       }
       $('trainer').hidden = !page;

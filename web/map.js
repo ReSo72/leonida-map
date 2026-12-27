@@ -1,5 +1,5 @@
 /* put in by tools/build_page.py */
-const { data: D, tiles: R, markers: I, icons: P0, kinds: C0, labels: L0 } = /*PAGE_DATA*/ null;
+const { data: D, tiles: R, markers: I, icons: P0, kinds: C0, labels: L0, phosphor: PH } = /*PAGE_DATA*/ null;
 const $ = (i) => document.getElementById(i);
 const all = [];
 for (const k of ['places', 'secrets'])
@@ -1157,6 +1157,20 @@ function objective(t) {
   e.innerHTML = icon('obj');
   e.append(w);
 }
+/* The menu marks the police, and things that it made, with a dot that the game itself never uses. The game marks police
+ * helicopters by itself. These move all the time, so they are only drawn and not in the list. */
+const DOT = 0x448ceb1c,
+  LAW_HELI = 0xff3a999d,
+  LAW = 0x11229e72;
+let dots = [];
+function readDots(marks) {
+  const had = dots.map((p) => p.x + ',' + p.y).join();
+  dots = marks
+    .filter((m) => m[1] == DOT || (m[1] == LAW_HELI && m[6] == LAW))
+    .map(([, ic, , x, y]) => ({ x, y, heli: ic == LAW_HELI, near: !!me && dist(me, { x, y }) < 320 }));
+  trainer.countPolice(dots.filter((p) => p.near && !p.heli).length);
+  if (dots.map((p) => p.x + ',' + p.y).join() != had) draw();
+}
 async function pollLive() {
   if (!document.hidden)
     try {
@@ -1166,6 +1180,7 @@ async function pollLive() {
           next = [];
         const got = await x.json();
         objective(got.text);
+        readDots(got.marks);
         const pl = got.marks.find((m) => m[1] == 0xd2cb22a7)?.[5];
         as = pl == 'Jason' ? 1 : pl == 'Lucia' ? 2 : pl ? 0 : as;
         let learned = false;
@@ -1520,6 +1535,21 @@ function draw() {
         cx.fill();
         cx.stroke();
         put(p.ic, X, Y, IR * 1.35, h ? '#fff' : '#1a1614');
+      }
+      const isPolice = trainer.isPoliceOnMap();
+      for (const p of dots) {
+        const X = sx(p.x),
+          Y = sy(p.y),
+          law = p.heli || (p.near && isPolice);
+        if (!seen(X, Y)) continue;
+        cx.strokeStyle = '#fff';
+        cx.fillStyle = law ? '#1f56d8' : '#1a1614';
+        cx.lineWidth = 2;
+        cx.beginPath();
+        cx.arc(X, Y, p.heli ? 11 : law ? 8 : 5, 0, 7);
+        cx.fill();
+        cx.stroke();
+        if (law) put(p.heli ? 'heli' : 'shield', X, Y, p.heli ? 15 : 11, '#fff');
       }
       cx.fillStyle = '#fff';
       cx.strokeStyle = '#1a1614';

@@ -74,6 +74,7 @@ const trainer = (() => {
     else if (value === undefined) tell(`Done: ${plain(row.label)}`);
     if (answer.rows && pathText(steps) === pathText(path)) page = answer;
     render(!!answer.problem);
+    return answer;
   }
 
   async function open(steps) {
@@ -229,6 +230,7 @@ const trainer = (() => {
 
   function makeRow({ steps, index, row }) {
     const item = document.createElement('li');
+    const title = steps && known.get(pathText(steps))?.title; /* headings of search results have no steps */
     if (row.kind === 'section') {
       item.className = 'heading';
       item.textContent = plain(row.label);
@@ -248,16 +250,23 @@ const trainer = (() => {
     }
     if (row.missing) {
       item.className = 'missing';
-      item.append(text);
+      item.append(rowIcon(row.label, title), text);
     } else if (row.kind === 'page') {
       const link = button('', '', () => open([...steps, index]));
       link.className = 'open';
       link.innerHTML = icon('next');
-      link.prepend(text);
+      link.prepend(rowIcon(row.label, title), text);
       item.append(link);
     } else {
-      item.append(text);
-      const update = controls[row.kind]?.(item, row, (value) => change(steps, index, row, value));
+      const sign = rowIcon(row.label, title);
+      item.append(sign, text);
+      const control = controls[row.kind]?.(item, row, (value) => change(steps, index, row, value));
+      const update =
+        control &&
+        ((now) => {
+          control(now);
+          sign.classList.toggle('on', row.kind === 'toggle' && !!now.value);
+        });
       update?.(row);
       item.update = update;
       if (row.kind === 'action' || row.use) {
@@ -318,8 +327,10 @@ const trainer = (() => {
 
   /* Called with every news from the PS5. */
   function show() {
-    if (!isOpen()) return;
     const isReady = need === '';
+    if (!isReady && need !== 'world' && !isOpen()) known.clear();
+    options();
+    if (!isOpen()) return;
     if (!isReady) {
       if (need !== 'world') {
         page = null; /* the game was closed, so all may be different */
@@ -353,6 +364,118 @@ const trainer = (() => {
     }
   }
 
+  /* Rows of the menu that belong to the map. They are looked up by their labels, as their places may change. */
+  const OPTIONS = [
+    { page: 'Wanted Level Menu', row: 'Police on map', ph: 'policecar' },
+    { page: 'Wanted Level Menu', row: 'Police ignore me', ph: 'detective' },
+    { page: 'Wanted Level Menu', row: 'Never wanted', ph: 'shieldcheck' },
+    { page: 'Wanted Level Menu', row: 'Clear wanted level', text: 'Clear stars', ph: 'star' },
+    { page: 'Teleport Menu', row: 'Auto teleport to waypoint', text: 'Auto waypoint', ph: 'navigationarrow' },
+    { page: 'Misc Menu', below: 'Map Menu', row: 'Show the name of each area', text: 'Area names', ph: 'maptrifold' },
+  ];
+  const OPTIONS_REFRESH = 5000;
+  let optionsAt = 0;
+  let isReadingOptions = false;
+  let areOptionsOpen = false;
+  let policeSeen = 0;
+
+  function pathTo({ page: name, below }) {
+    const steps = [];
+    for (const label of [name, below].filter(Boolean)) {
+      const index = known.get(pathText(steps))?.rows.findIndex((r) => r.kind === 'page' && r.label === label);
+      if (!(index >= 0)) return null;
+      steps.push(index);
+    }
+    return steps;
+  }
+  function optionNow(option) {
+    const steps = pathTo(option);
+    const rows = steps && known.get(pathText(steps))?.rows;
+    const index = rows ? rows.findIndex((r) => r.label === option.row && !r.missing) : -1;
+    return index < 0 ? null : { steps, index, row: rows[index] };
+  }
+
+  /* All of them while they are shown, or only the police while there are marks that may be theirs. */
+  async function readOptions() {
+    if (isReadingOptions || Date.now() - optionsAt < OPTIONS_REFRESH) return;
+    isReadingOptions = true;
+    const done = new Set();
+    for (const option of areOptionsOpen ? OPTIONS : OPTIONS.slice(0, 1)) {
+      if (!known.has('-')) await load([], false);
+      if (option.below && !pathTo(option)) {
+        const above = pathTo({ page: option.page });
+        if (above) await load(above, false);
+      }
+      const steps = pathTo(option);
+      if (!steps || done.has(pathText(steps))) continue;
+      done.add(pathText(steps));
+      await load(steps, false);
+    }
+    optionsAt = Date.now();
+    isReadingOptions = false;
+    showOptions();
+  }
+
+  async function useOption(option, b) {
+    const now = optionNow(option);
+    if (!now) return;
+    const isToggle = now.row.kind === 'toggle';
+    b.disabled = true;
+    const answer = await change(now.steps, now.index, now.row, isToggle ? (now.row.value ? 0 : 1) : undefined);
+    b.disabled = false;
+    if (answer.problem) say(answer.problem, 'bad');
+    else say(isToggle ? `${option.row}: ${now.row.value ? 'off' : 'on'}.` : 'Done.', 'ok');
+    showOptions();
+  }
+
+  function showOptions() {
+    const list = $('optl');
+    if (!list.children.length)
+      OPTIONS.forEach((option) => {
+        const b = button('', '', () => useOption(option, b));
+        b.innerHTML = phosphor(option.ph) + '<span></span>';
+        b.lastChild.textContent = option.text || option.row;
+        list.append(b);
+      });
+    OPTIONS.forEach((option, i) => {
+      const now = optionNow(option);
+      const b = list.children[i];
+      b.classList.toggle('off', !now);
+      b.setAttribute('aria-disabled', !now);
+      if (now?.row.kind === 'toggle') b.setAttribute('aria-pressed', !!now.row.value);
+      else b.removeAttribute('aria-pressed');
+    });
+    const head = $('optb');
+    if (!head.children.length)
+      head.innerHTML = phosphor('policecar') + '<span>Police and map options</span><small></small>' + icon('next');
+    const count = policeSeen && isPoliceOnMap() ? `${policeSeen} police near` : '';
+    if (head.children[2].textContent !== count) head.children[2].textContent = count;
+  }
+  const isPoliceOnMap = () => !!optionNow(OPTIONS[0])?.row.value;
+
+  function options() {
+    const isUsable = need === '' && trainer.isThere;
+    $('opts').hidden = !isUsable;
+    if (!isUsable || isOpen() || document.hidden) return;
+    showOptions();
+    if ((areOptionsOpen || policeSeen) && !queue.length && !isAsking) readOptions();
+  }
+  function openOptions(isOpened) {
+    areOptionsOpen = isOpened;
+    $('optl').hidden = !isOpened;
+    $('optb').setAttribute('aria-expanded', isOpened);
+    localStorage.leonidaOptions = isOpened ? '1' : '';
+    optionsAt = 0;
+  }
+  $('optb').onclick = () => {
+    openOptions(!areOptionsOpen);
+    options();
+  };
+  /* The map tells how many marks there are that the menu made near the player. */
+  function countPolice(count) {
+    policeSeen = count;
+  }
+
   function setMode(name) {
     const isTrainer = name === 'trainer';
     document.body.classList.toggle('trainer', isTrainer);
@@ -375,5 +498,6 @@ const trainer = (() => {
     render(true);
   };
   setTimeout(() => setMode(location.hash === '#trainer' ? 'trainer' : 'map'));
-  return { show, isThere: false };
+  setTimeout(() => openOptions(!!localStorage.leonidaOptions));
+  return { show, countPolice, isPoliceOnMap, isThere: false };
 })();

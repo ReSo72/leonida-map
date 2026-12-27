@@ -77,6 +77,7 @@ With the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) in `/opt/ps5-
 
 - [OpenLeonidaMenu](https://github.com/jamesst20/OpenLeonidaMenu): the menu, and the list of places and secrets (MIT)
 - [gtadb.org](https://map.gtadb.org) and contributors: the map pictures ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), cut into tiles
+- [Phosphor](https://phosphoricons.com): the icons of the trainer ([MIT](data/PHOSPHOR-LICENSE))
 - [Archivo](https://github.com/Omnibus-Type/Archivo): the font ([OFL](https://openfontlicense.org))
 
 The code is under the [MIT licence](LICENSE). Not connected to Rockstar Games or Sony.

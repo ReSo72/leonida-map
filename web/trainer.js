@@ -6,6 +6,7 @@ const trainer = (() => {
   const known = new Map(); /* pages that were seen, by their path */
   let page = null;
   let shownKey = '';
+  let shown = []; /* the entries of the list */
   let problem = '';
   let messageTimer = 0;
   let refreshedAt = 0;
@@ -79,6 +80,7 @@ const trainer = (() => {
 
   async function open(steps) {
     path.splice(0, path.length, ...steps);
+    picked = 0;
     page = known.get(pathText(path)) || null;
     problem = '';
     $('tq').value = '';
@@ -228,7 +230,44 @@ const trainer = (() => {
     },
   };
 
-  function makeRow({ steps, index, row }) {
+  /* On a touch screen, a list of things with pictures is one to pick from: the picture above it has the button. */
+  let picked = 0;
+  let isPicking = false;
+  const canUse = (row) => !row.missing && (row.kind === 'action' || (row.use && !controls[row.kind]));
+  function pick(at) {
+    const list = $('rows');
+    const entry = shown[at];
+    list.children[picked]?.querySelector('.pick')?.setAttribute('aria-pressed', false);
+    picked = at;
+    const b = list.children[at].querySelector('.pick');
+    b.setAttribute('aria-pressed', true);
+    pictures.look(entry.row, b.querySelector('.ic'));
+    $('stageu').onclick = async () => {
+      $('stageu').disabled = true;
+      await change(entry.steps, entry.index, entry.row);
+      $('stageu').disabled = false;
+    };
+  }
+  pictures.onSwipe((by) => {
+    let at = picked + by;
+    while (shown[at] && !canUse(shown[at].row)) at += by;
+    if (!shown[at]) return;
+    pick(at);
+    $('rows').children[at].scrollIntoView({ block: 'nearest' });
+  });
+  pictures.hasMouse.onchange = () => {
+    shownKey = '';
+    pictures.hide();
+    render(true);
+  };
+  function startPicking(entries) {
+    const usable = entries.filter(({ row }) => canUse(row));
+    isPicking =
+      !pictures.hasMouse.matches && usable.filter(({ row }) => row.picture).length > usable.length / 2;
+    $('stage').hidden = !isPicking;
+  }
+
+  function makeRow({ steps, index, row }, at) {
     const item = document.createElement('li');
     const title = steps && known.get(pathText(steps))?.title; /* headings of search results have no steps */
     if (row.kind === 'section') {
@@ -258,8 +297,20 @@ const trainer = (() => {
       link.prepend(rowIcon(row.label, title), text);
       item.append(link);
     } else {
-      const use = () => change(steps, index, row);
-      const sign = row.picture ? pictures.thumb(row, title, use) : rowIcon(row.label, title);
+      const sign = rowIcon(row.label, title);
+      if (row.picture) pictures.watch(item, row);
+      if (isPicking && canUse(row)) {
+        const b = button('', '', () => pick(at));
+        b.className = 'open pick';
+        b.setAttribute('aria-pressed', false);
+        b.append(sign, text);
+        item.append(b);
+        return item;
+      }
+      if (row.picture) {
+        item.onmouseenter = () => pictures.lookBeside(item, row, sign);
+        item.addEventListener('focusin', item.onmouseenter);
+      } else item.onmouseenter = pictures.hide;
       item.append(sign, text);
       const control = controls[row.kind]?.(item, row, (value) => change(steps, index, row, value));
       const update =
@@ -273,7 +324,7 @@ const trainer = (() => {
       if (row.kind === 'action' || row.use) {
         const b = button('Use', `Use ${plain(row.label)}`, async () => {
           b.disabled = true;
-          await use();
+          await change(steps, index, row);
           b.disabled = false;
         });
         item.append(b);
@@ -316,7 +367,11 @@ const trainer = (() => {
     const list = $('rows');
     if (key !== shownKey) {
       shownKey = key;
+      shown = entries;
+      pictures.hide();
+      startPicking(entries);
       list.replaceChildren(...entries.map(makeRow));
+      if (isPicking) pick(shown[picked] && canUse(shown[picked].row) ? picked : shown.findIndex((e) => canUse(e.row)));
       return;
     }
     entries.forEach(({ row }, i) => {
@@ -339,6 +394,7 @@ const trainer = (() => {
         searchedAll = false;
         shownKey = '';
         $('rows').replaceChildren();
+        $('stage').hidden = true;
         path.length = 0;
       }
       $('trainer').hidden = !page;
@@ -483,6 +539,7 @@ const trainer = (() => {
     document
       .querySelectorAll('[data-m]')
       .forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === name));
+    pictures.hide();
     history.replaceState(null, '', isTrainer ? '#trainer' : location.pathname);
     show();
   }

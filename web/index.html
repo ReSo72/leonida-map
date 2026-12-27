@@ -167,6 +167,10 @@
           <span class="spin" id="tspin" hidden></span>
         </div>
         <p id="tnote" role="status" hidden></p>
+        <div id="stage" hidden>
+          <div class="picture"></div>
+          <div><b id="stagen" role="status"></b><button class="main" id="stageu">Use</button></div>
+        </div>
         <ul id="rows"></ul>
         <p id="tmsg" role="status" hidden></p>
       </section>
@@ -214,11 +218,10 @@
         <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
       </p>
     </main>
-    <dialog id="pic" aria-labelledby="picn">
-      <div id="picb"></div>
-      <h2 id="picn"></h2>
-      <div class="end"><button id="picx">Close</button><button class="main" id="picu">Use</button></div>
-    </dialog>
+    <div id="pic" aria-hidden="true" hidden>
+      <div class="picture"></div>
+      <b id="picn"></b>
+    </div>
     <script>
       /*JS*/
     </script>

@@ -1,0 +1,4 @@
+*.elf binary
+*.bin binary
+*.woff2 binary
+* text=auto eol=lf

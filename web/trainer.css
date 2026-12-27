@@ -1,0 +1,187 @@
+#mode {
+  grid-template-columns: 1fr 1fr;
+  margin: 0 16px 16px;
+}
+#mode button {
+  min-height: 44px;
+  font-size: 15px;
+}
+body.trainer aside > :not(header, #mode, #setup, #trainer),
+body:not(.trainer) #trainer {
+  display: none !important;
+}
+#trainer {
+  flex: 1 0 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#tq {
+  margin: 0 16px;
+  width: auto;
+}
+#tbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 4px 16px;
+}
+#tbar h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+#tback {
+  width: 44px;
+  padding: 0;
+  margin-inline-start: -10px;
+  border-color: transparent;
+}
+#tnote {
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--mut);
+  text-wrap: pretty;
+}
+#tmsg {
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 500;
+}
+#rows {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0 0 16px;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  scrollbar-color: var(--line2) transparent;
+}
+#rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 56px;
+  padding: 8px 16px;
+  box-shadow: 0 1px 0 var(--line);
+}
+#rows .text {
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#rows .text b {
+  display: block;
+  font-weight: 560;
+}
+#rows .text small {
+  display: block;
+  color: var(--mut);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+#rows .heading {
+  min-height: 0;
+  padding: 18px 16px 6px;
+  color: var(--mut);
+  font-size: 14px;
+  font-weight: 560;
+}
+#rows .missing b {
+  color: var(--mut);
+}
+#rows li:has(> .open) {
+  padding: 0;
+}
+#rows .open {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  text-align: start;
+  font-weight: 400;
+  outline-offset: -2px;
+}
+#rows .open svg {
+  color: var(--mut);
+}
+#rows .switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--mut);
+  cursor: pointer;
+}
+#rows .switch::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg);
+  transition: transform 0.15s;
+}
+#rows .switch:checked {
+  background: var(--acc);
+}
+#rows .switch:checked::before {
+  transform: translateX(20px);
+}
+#rows .switch::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
+}
+#rows .value {
+  flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#rows .stepper {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#rows .stepper button {
+  width: 44px;
+  padding: 0;
+  font-size: 20px;
+}
+#rows .stepper input {
+  flex: 1;
+  min-width: 0;
+}
+#rows .stepper input[type='range'] {
+  padding: 0;
+  border: 0;
+}
+#rows select {
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  body.trainer {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  body.trainer main {
+    display: none;
+  }
+}

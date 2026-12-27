@@ -12,6 +12,9 @@ A live GTA VI map and trainer for a jailbroken PS5, in your browser. Works well 
 - Teleport to any of them, to your waypoint, or to any point on the map
 - Tick off the secrets you found and star the places you like
 - Use the whole [OpenLeonidaMenu](https://github.com/jamesst20/OpenLeonidaMenu) from the Trainer tab, with search
+- See a big picture of each car and weapon before you pick it, read from your own game
+- Try on other people and animals, and go back to your character with one button
+- Police near you on the map, with quick buttons for the wanted level
 - Money, wanted stars and the time, as in the game
 
 Everything runs on the PS5. Nothing goes over the internet.
@@ -65,8 +68,8 @@ Use it in story mode, and keep a copy of your save.
 
 ## About the menu
 
-`ps5/openleonidamenu.elf` is OpenLeonidaMenu by James St-Pierre and contributors, with a small addition that lets this
-page use it. The normal version does not have that yet, so the page needs this one.
+`ps5/openleonidamenu.elf` is OpenLeonidaMenu by James St-Pierre and contributors, with some additions that let this
+page use it. The normal version does not have them yet, so the page needs this one.
 
 ## Build it
 

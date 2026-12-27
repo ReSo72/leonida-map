@@ -54,6 +54,7 @@
 #define OL_REQUEST "/data/openleonida/request"
 #define OL_REPLY "/data/openleonida/reply"
 #define OL_REPLY_MAX 0x8000
+#define OL_PORT 8114 /* newer ones take the same lines over HTTP */
 #define OL_SLOT "/data/pldmgr/payloads/local/openleonidamenu"
 #define TILES "/data/leonida-web/tiles.bin"
 #define LEVELS 7
@@ -586,12 +587,56 @@ static const char *ol_send(const char *line, int *ok)
 	return unlink(OL_REQUEST), "The menu did not take the request. It may still be starting, or too old for this page.";
 }
 
+static void send_all(int fd, const char *p, size_t n);
+
+/* The same over HTTP: the JSON answer to free, or NULL when the menu does not listen, which only older ones do not. When
+ * it listens but the answer does not come, *why says so. */
+static char *ol_http(const char *line, size_t *n, const char **why)
+{
+	char q[320], *b = NULL;
+	struct sockaddr_in a = {0};
+	struct timeval t = {4, 0}; /* the menu itself gives up after less than 3 s */
+	const int len = snprintf(q, sizeof q, "POST /request HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Length: %zu\r\n\r\n%s", OL_PORT, strlen(line), line);
+	const int s = socket(AF_INET, SOCK_STREAM, 0);
+	*why = NULL;
+	if (s < 0) return NULL;
+	a.sin_len = sizeof a, a.sin_family = AF_INET, a.sin_port = htons(OL_PORT), a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+	if (!connect(s, (struct sockaddr *)&a, sizeof a)) {
+		size_t k = 0;
+		ssize_t got;
+		*why = "The menu did not answer.";
+		send_all(s, q, (size_t)len);
+		if ((b = malloc(OL_REPLY_MAX + 1)))
+			while (k < OL_REPLY_MAX && (got = recv(s, b + k, OL_REPLY_MAX - k, 0)) > 0) k += (size_t)got;
+		if (b) b[k] = 0;
+		const char *body = b ? strstr(b, "\r\n\r\n") : NULL;
+		const char *size = b ? strcasestr(b, "\r\nContent-Length: ") : NULL;
+		*n = body ? k - (size_t)(body + 4 - b) : 0;
+		if (*n && size && size < body && strtoul(size + 18, NULL, 10) == *n) memmove(b, body + 4, *n + 1);
+		else free(b), b = NULL;
+	}
+	close(s);
+	return b;
+}
+
 static const char *ol_teleport(float x, float y, float z, int *ok)
 {
-	char b[96];
+	static char said[128];
+	char b[96], *json;
+	const char *why;
+	size_t n;
 	if (z > -9000.0f) snprintf(b, sizeof b, "teleport %.2f %.2f %.2f\n", x, y, z);
 	else snprintf(b, sizeof b, "teleport %.2f %.2f\n", x, y);
-	return ol_send(b, ok);
+	*ok = 0;
+	if ((json = ol_http(b, &n, &why))) {
+		const char *problem = strstr(json, "\"problem\":\"");
+		snprintf(said, sizeof said, "%.*s", problem ? (int)strcspn(problem + 11, "\"") : 0, problem ? problem + 11 : "");
+		*ok = problem && !*said;
+		free(json);
+		return *ok ? "Sent to the game." : said;
+	}
+	return why ? why : ol_send(b, ok);
 }
 
 static char *read_file(const char *path, size_t max, size_t *n);
@@ -607,6 +652,8 @@ static char *ol_ask(const char *what, const char *rest, size_t *n, const char **
 	id++;
 	snprintf(line, sizeof line, "%s %u %s\n", what, id, rest);
 	const int k = snprintf(start, sizeof start, "{\"id\":%u,", id);
+	char *http = ol_http(line, n, why);
+	if (http || *why) return http;
 	unlink(OL_REPLY);
 	*why = ol_send(line, &ok);
 	if (!ok) return NULL;

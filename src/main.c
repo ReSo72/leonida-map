@@ -835,11 +835,11 @@ static int save_notes(const char *b, size_t n)
 }
 
 /* A texture that the game has loaded, as "LPIC", width, height and its blocks from left to right. The game keeps them as the
- * graphics chip wants them: in squares of 64 KB, and in those along a curve. Only the kind that its pictures have:
- * BC7, one level, standard 64 KB squares. */
+ * graphics chip wants them: in squares, and in those along a curve. Only the kinds that its pictures have: BC7, one level,
+ * in standard squares of 64 KB (the wide ones) or 4 KB (the small ones). */
 static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
 {
-	enum { SIDE = 64, UNIT = 16, SQUARE = SIDE * SIDE * UNIT };
+	enum { UNIT = 16 };
 	uint8_t t[0x80], again[0x80];
 	uint32_t chip[4];
 	uint64_t data, chip_at;
@@ -849,16 +849,18 @@ static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
 	if (rd(pid, at, t, sizeof t)) return NULL;
 	memcpy(&data, t + 0x18, 8), memcpy(&size, t + 0x38, 4), memcpy(&bytes, t + 0x54, 4), memcpy(&chip_at, t + 0x78, 8);
 	if (rd(pid, chip_at, chip, sizeof chip)) return NULL;
-	const uint32_t w = (size[0] + 3u) / 4, h = (size[1] + 3u) / 4, across = (w + SIDE - 1) / SIDE, down = (h + SIDE - 1) / SIDE;
 	const uint32_t levels = chip[3] >> 16 & 15, order = chip[3] >> 20 & 31;
-	if (!w || !h || (t[0x3f] != 98 && t[0x3f] != 99) || levels || order != 9 || bytes > PIC_MAX || bytes != across * down * SQUARE) {
+	const uint32_t bits = order == 5 ? 4 : 6, side = 1u << bits, square = side * side;
+	const uint32_t w = (size[0] + 3u) / 4, h = (size[1] + 3u) / 4, across = (w + side - 1) / side, down = (h + side - 1) / side;
+	if (!w || !h || (t[0x3f] != 98 && t[0x3f] != 99) || levels || (order != 9 && order != 5) || bytes > PIC_MAX ||
+	    bytes != (uint64_t)across * down * square * UNIT) {
 		klog_printf("[leonida-web] picture of another kind: %ux%u, format %u, %u levels, order %u, %u bytes\n", size[0], size[1], t[0x3f], levels, order, bytes);
 		return *why = "This kind of picture is not supported.", NULL;
 	}
 	uint8_t *raw = malloc(bytes);
 	char *out = malloc(8 + (size_t)w * h * UNIT);
 	int ok = raw && out;
-	for (uint32_t o = 0; ok && o < bytes; o += 0x4000) ok = !rd(pid, data + o, raw + o, 0x4000);
+	for (uint32_t o = 0; ok && o < bytes; o += 0x1000) ok = !rd(pid, data + o, raw + o, 0x1000);
 	/* still the same one, so the game did not put something else there meanwhile */
 	ok = ok && !rd(pid, at, again, sizeof again) && !memcmp(t, again, sizeof t);
 	if (ok) {
@@ -866,8 +868,8 @@ static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
 		for (uint32_t y = 0; y < h; y++)
 			for (uint32_t x = 0; x < w; x++) {
 				uint32_t i = (y & 3) | (x & 3) << 2; /* then the bits of y and x in turn */
-				for (int b = 2; b < 6; b++) i |= (y >> b & 1) << (2 * b) | (x >> b & 1) << (2 * b + 1);
-				memcpy(out + 8 + (size_t)(y * w + x) * UNIT, raw + ((size_t)(y / SIDE * across + x / SIDE) * SIDE * SIDE + i) * UNIT, UNIT);
+				for (uint32_t b = 2; b < bits; b++) i |= (y >> b & 1) << (2 * b) | (x >> b & 1) << (2 * b + 1);
+				memcpy(out + 8 + (size_t)(y * w + x) * UNIT, raw + ((size_t)(y / side * across + x / side) * square + i) * UNIT, UNIT);
 			}
 		*n = 8 + (size_t)w * h * UNIT;
 	} else free(out), out = NULL;

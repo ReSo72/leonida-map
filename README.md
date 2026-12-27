@@ -23,10 +23,10 @@ Everything runs on the PS5. Nothing goes over the internet.
 
 ## Setup
 
-1. Download these three files:
-   - [leonida-map.elf](https://github.com/ReSo72/leonida-map/raw/main/ps5/leonida-map.elf): the map, runs on the PS5
-   - [openleonidamenu.elf](https://github.com/ReSo72/leonida-map/raw/main/ps5/openleonidamenu.elf): the menu, for teleport and the trainer
-   - [tiles.bin](https://github.com/ReSo72/leonida-map/raw/main/ps5/tiles.bin): the map pictures (82 MB)
+1. Download these three files from the [latest release](https://github.com/ReSo72/leonida-map/releases/latest):
+   - [leonida-map.elf](https://github.com/ReSo72/leonida-map/releases/latest/download/leonida-map.elf): the map, runs on the PS5
+   - [openleonidamenu.elf](https://github.com/ReSo72/leonida-map/releases/latest/download/openleonidamenu.elf): the menu, for teleport and the trainer
+   - [tiles.bin](https://github.com/ReSo72/leonida-map/releases/latest/download/tiles.bin): the map pictures (82 MB)
 2. Add the two `.elf` files in the payload manager. Keep their names.
 3. Copy `tiles.bin` to `/data/leonida-web/` on the PS5 with any FTP program. Make the folder if it is not there.
 

@@ -297,7 +297,7 @@ const trainer = (() => {
       link.prepend(rowIcon(row.label, title), text);
       item.append(link);
     } else {
-      const sign = rowIcon(row.label, title);
+      const sign = rowIcon(row.label, title, !!row.picture || (isPicking && canUse(row)));
       if (row.picture) pictures.watch(item, row);
       if (isPicking && canUse(row)) {
         const b = button('', '', () => pick(at));

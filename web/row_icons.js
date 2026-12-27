@@ -148,9 +148,26 @@ const PAINT = {
   beige: '#d8c3a0', brown: '#6d4326', bronze: '#a4703a', gold: '#d4a72c', 'dark red': '#7c1518',
   'dark purple': '#42206b', 'navy blue': '#16264f', 'dark green': '#174a26', olive: '#6b6f2a',
 };
+/* The kinds of weapons and vehicles to choose from. Some of these are icons of the map. */
+const KINDS = [
+  [/^(pistols|revolvers|submachine guns|shotguns|(assault|tactical|sniper) rifles|machine guns|launchers)$/, 'gun'],
+  [/^thrown$/, 'bomb'],
+  [/^(melee|sports)$/, 'handfist'],
+  [/^tools$/, 'wrench'],
+  [/^(super|sports) cars$|^muscle and|^(coupes|sedans|compacts|suvs|pickups|off-road|vans)$/, 'car'],
+  [/^(motorcycles|bicycles)$/, 'bike'],
+  [/^(trucks|trailers|service)$/, 'trucktrailer'],
+  [/^emergency$/, 'siren'],
+  [/^military$/, 'shieldcheckered'],
+  [/^boats$/, 'boat'],
+  [/^helicopters$/, 'heli'],
+  [/^planes$/, 'plane'],
+  [/^trains$/, 'bus'],
+];
+const kindIcon = (label) => KINDS.find(([words]) => words.test(label.replace(/ \(\d+\)$/, '')))?.[1];
 const ruleIcon = (label) => ROW_ICONS.find(([words]) => words.test(label))?.[1];
 /* A row without a rule gets the icon of its page. */
-function rowIcon(label, title) {
+function rowIcon(label, title, isThing) {
   const low = plain(label).toLowerCase().trim();
   const paint = PAINT[low];
   const e = document.createElement('span');
@@ -160,8 +177,11 @@ function rowIcon(label, title) {
     e.innerHTML = '<i class="paint"></i>';
     e.firstChild.style.background = paint;
   } else {
-    const name = ruleIcon(low) || ruleIcon(plain(title || '').toLowerCase().trim()) || 'slidershorizontal';
-    e.innerHTML = phosphor(name);
+    const above = plain(title || '').toLowerCase().trim();
+    /* the name of a car or a weapon says nothing about its icon */
+    const own = isThing ? '' : kindIcon(low) || ruleIcon(low);
+    const name = own || kindIcon(above) || ruleIcon(above) || 'slidershorizontal';
+    e.innerHTML = PH[name] ? phosphor(name) : `<svg viewBox="0 0 24 24"><path d="${P0[name]}"/></svg>`;
   }
   return e;
 }

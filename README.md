@@ -20,38 +20,46 @@ Everything runs on the PS5. Nothing goes over the internet.
 
 - A jailbroken PS5 with kstuff, an FTP server and the payload manager (pldmgr). Tested on firmware 14.40.
 - GTA VI `PPSA38500`, version 01.002.001
-- Python 3 on your PC, only for the setup
 
 ## Setup
 
-1. Press **Code > Download ZIP** above and unpack it.
-2. In that folder, run this with the address of your PS5:
+1. Download these three files:
+   - [leonida-map.elf](https://github.com/ReSo72/leonida-map/raw/main/ps5/leonida-map.elf): the map, runs on the PS5
+   - [openleonidamenu.elf](https://github.com/ReSo72/leonida-map/raw/main/ps5/openleonidamenu.elf): the menu, for teleport and the trainer
+   - [tiles.bin](https://github.com/ReSo72/leonida-map/raw/main/ps5/tiles.bin): the map pictures (82 MB)
+2. Add the two `.elf` files in the payload manager. Keep their names.
+3. Copy `tiles.bin` to `/data/leonida-web/` on the PS5 with any FTP program. Make the folder if it is not there.
 
-   ```
-   python setup.py 192.168.1.50
-   ```
-
-3. Start `leonidaweb` in the payload manager.
-4. Start GTA VI and load your save.
-5. Open `http://<address of your PS5>:8113` on your phone or PC and press **Load the menu**.
-
-That's it. Next time, only do steps 3 to 5. To update, run the setup again and restart the PS5.
+You only do this once. After that everything runs on the PS5.
 
 <details>
-<summary>Without Python</summary>
+<summary>Or let a script do it (needs Python 3 on your PC)</summary>
 
-Copy `ps5/tiles.bin` to `/data/leonida-web/tiles.bin` with any FTP program. Rename `ps5/leonida-map.elf` to
-`leonidaweb.elf`, then add it and `ps5/openleonidamenu.elf` in the payload manager.
+Press **Code > Download ZIP** above, unpack it, and run this in that folder with the address of your PS5:
+
+```
+python setup.py 192.168.1.50
+```
+
+The script adds the map as `leonidaweb` in the payload manager.
 </details>
+
+## Play
+
+1. Start `leonida-map` in the payload manager (`leonidaweb` if you used the script).
+2. Start GTA VI and load your save.
+3. Open `http://<address of your PS5>:8113` on your phone or PC and press **Load the menu**.
+
+To update, do the setup again and restart the PS5.
 
 ## When something does not work
 
 | | |
 |---|---|
-| The page does not open | Start `leonidaweb` again. Your phone has to be on the same network as the PS5. |
+| The page does not open | Start the map in the payload manager again. Your phone has to be on the same network as the PS5. |
 | The menu does not load | Walk around in the game first, then try again. The log is in `/data/openleonida/loader.log`. |
 | "Close the menu on the TV first" | Some lists, such as the vehicles to spawn, can only be open in one place at a time. |
-| The map is empty and blue | `tiles.bin` is missing. Run the setup again. |
+| The map is empty and blue | `tiles.bin` is not in `/data/leonida-web/`. Copy it there again. |
 
 Use it in story mode, and keep a copy of your save.
 

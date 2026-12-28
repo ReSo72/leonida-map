@@ -831,6 +831,14 @@ const HELP = {
     'Teleporting needs the Leonida menu. Load it while you are standing in the world, not in a mission or cutscene.',
   ],
   loading: ['Loading the menu…', 'This takes a few seconds. Stay in the game world.'],
+  allow: [
+    'Let the page use the menu',
+    'On the TV, open the menu with R3 + D-pad Right, go to Settings Menu and turn on “Allow external apps”. Everything on your network can use the menu then. If it is not there, your menu is too old.',
+  ],
+  old: [
+    'The menu is too old',
+    'This page needs a newer OpenLeonidaMenu. Update it in the payload manager, then restart the game.',
+  ],
   late: ['The menu did not start', 'Check that you can walk around in the game, then try again.'],
   ready: ['Connected to GTA VI', 'Ready. You can teleport now.'],
   version: [
@@ -838,9 +846,9 @@ const HELP = {
     'Teleport is off because this menu does not match the page. Restart the game, then load the menu from this page.',
   ],
 };
-const STEPS = ['GTA VI is running', 'You are in the game world', 'Leonida menu is loaded'],
-  TODO = ['Start GTA VI', 'Load your save', 'Load the Leonida menu'],
-  AT = { game: 0, world: 1, menu: 2, loading: 2, late: 2, version: 2, ready: 3 };
+const STEPS = ['GTA VI is running', 'You are in the game world', 'Leonida menu is loaded', 'The page may use the menu'],
+  TODO = ['Start GTA VI', 'Load your save', 'Load the Leonida menu', 'Turn on “Allow external apps”'],
+  AT = { game: 0, world: 1, menu: 2, loading: 2, late: 2, version: 2, old: 2, allow: 3, ready: 4 };
 let loadT = 0,
   readyT = 0,
   late = false,
@@ -851,6 +859,7 @@ let loadT = 0,
 function view() {
   const t = Date.now();
   if (need == 'menu') return t < loadT ? 'loading' : late ? 'late' : 'menu';
+  if (need == 'allow' && t < loadT - 15000) return 'loading'; /* the menu is still starting */
   if (need == 'world' && was) return 'pause';
   return need || (t < readyT ? 'ready' : '');
 }
@@ -865,7 +874,7 @@ function panel() {
         ? [SPIN, h[0]]
         : !need
           ? [icon('ok'), as ? 'Playing as ' + NAME[as] : 'Connected to GTA VI']
-          : [n == 'connect' || n == 'late' || n == 'version' ? icon('bad') : '', h[0]];
+          : [n == 'connect' || n == 'late' || n == 'version' || n == 'old' ? icon('bad') : '', h[0]];
   if (stKey != st[1]) {
     stKey = st[1];
     $('st').innerHTML = st[0];
@@ -881,7 +890,7 @@ function panel() {
     $('steps').innerHTML = STEPS.map((t, i) => (i < at ? t : TODO[i]))
       .map(
         (t, i) =>
-          `<li class="${i < at ? 'done' : i == at ? 'now' : ''}">${i < at ? icon('ok') : i > at ? icon('o') : n == 'late' || n == 'version' ? icon('bad') : n == 'menu' ? icon('o') : SPIN}<span>${t}</span></li>`,
+          `<li class="${i < at ? 'done' : i == at ? 'now' : ''}">${i < at ? icon('ok') : i > at ? icon('o') : n == 'late' || n == 'version' || n == 'old' ? icon('bad') : n == 'menu' || n == 'allow' ? icon('o') : SPIN}<span>${t}</span></li>`,
       )
       .join('');
   }

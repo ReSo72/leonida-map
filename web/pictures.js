@@ -1,6 +1,6 @@
 /* The game's own pictures of vehicles and weapons, one big one for the row that is looked at. With a mouse it is next to
  * the list. On a touch screen it stays above the list, with the button to use what it shows. The pictures of the rows in
- * view are loaded ahead, one at a time; the PS5 keeps those it has read, and so does the browser. */
+ * view are loaded ahead, one at a time, and the browser keeps them. */
 const pictures = (() => {
   const known = new Map(); /* the name -> an address for <img>, or '' when there is none */
   const waiting = new Set(); /* the names to load, the most wanted one last */
@@ -11,18 +11,8 @@ const pictures = (() => {
 
   async function load(name) {
     const response = await fetch(`/pic?n=${name}`, { signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error((await response.json()).msg);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const size = new DataView(bytes.buffer);
-    const canvas = document.createElement('canvas');
-    canvas.width = size.getUint16(4, true);
-    canvas.height = size.getUint16(6, true);
-    const blocks = bytes.subarray(8);
-    const decode = blocks.length < canvas.width * canvas.height ? bc1 : bc7;
-    const pixels = decode(blocks, canvas.width, canvas.height);
-    canvas.getContext('2d').putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
-    return URL.createObjectURL(blob);
+    if (!response.ok) throw new Error((await response.json()).error);
+    return URL.createObjectURL(await response.blob());
   }
 
   async function next() {
@@ -34,7 +24,7 @@ const pictures = (() => {
       try {
         known.set(name, await load(name));
       } catch (error) {
-        if (/no such|not supported/.test(error.message)) known.set(name, '');
+        if (error.message === 'picture_gone') known.set(name, '');
         else setTimeout(() => again(name), 4000); /* a paused game, for example */
       }
       if (looked?.row.picture === name) draw();

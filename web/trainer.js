@@ -1,8 +1,8 @@
-/* The trainer: the pages of the menu that runs in the game, one at a time. The PS5 answers with the rows of a page, and
- * after every change with the page as it is then. */
+/* The trainer: the pages of the menu that runs in the game, one at a time, as its HTTP API gives them. Pages and rows have
+ * names, such as "self_menu" and "god_mode", which stay the same when the menu gets new ones. */
 const trainer = (() => {
   const REFRESH = 2000;
-  const path = []; /* the rows that lead to the page that is shown */
+  const path = []; /* the names of the rows that lead to the page that is shown */
   const known = new Map(); /* pages that were seen, by their path */
   let page = null;
   let shownKey = '';
@@ -14,7 +14,7 @@ const trainer = (() => {
   let isSearching = false;
 
   const isOpen = () => document.body.classList.contains('trainer');
-  const pathText = (steps) => steps.join('.') || '-';
+  const pathText = (steps) => steps.join('/');
   const words = () => $('tq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
 
   /* The PS5 does one thing at a time. What the player asks for goes before the search. */
@@ -35,26 +35,18 @@ const trainer = (() => {
       const response = await fetch(url, { ...options, signal: AbortSignal.timeout(8000) });
       answer = await response.json();
     } catch {
-      answer = { problem: 'The PS5 did not answer.' };
+      answer = { ok: false, message: 'The PS5 did not answer.' };
     }
     isAsking = false;
     resolve(answer);
     askNext();
   }
 
-  /* A long page comes in parts. */
-  async function complete(steps, answer, isUrgent) {
-    while (answer.rows && answer.next) {
-      const more = await ask(`/menu?p=${pathText(steps)}&f=${answer.next}`, {}, isUrgent);
-      if (!more.rows || more.next === answer.next) break;
-      answer.rows.push(...more.rows);
-      answer.next = more.next;
-    }
+  async function load(steps, isUrgent) {
+    const answer = await ask(`/menu?p=${pathText(steps)}`, {}, isUrgent);
     if (answer.rows) known.set(pathText(steps), { steps, ...answer });
     return answer;
   }
-  const load = async (steps, isUrgent) =>
-    complete(steps, await ask(`/menu?p=${pathText(steps)}&f=0`, {}, isUrgent), isUrgent);
 
   function tell(text) {
     $('tmsg').textContent = text;
@@ -63,18 +55,19 @@ const trainer = (() => {
     messageTimer = setTimeout(() => ($('tmsg').hidden = true), 4000);
   }
 
-  async function change(steps, index, row, value) {
-    const url =
-      `/row?p=${pathText(steps)}&r=${index}&k=${row.key}` + (value === undefined ? '' : `&v=${value}`);
-    const answer = await complete(
-      steps,
-      await ask(url, { method: 'POST', headers: { 'X-Leonida': '1' } }),
-      true,
-    );
-    if (answer.problem) tell(answer.problem);
+  /* Gives a row a value, or presses it when there is none. Other rows may change with it, so the page is read again. */
+  async function change(steps, row, value) {
+    const body = JSON.stringify({ path: pathText(steps), row: row.id, value });
+    const answer = await ask(value === undefined ? '/press' : '/set', {
+      method: 'POST',
+      headers: { 'X-Leonida': '1' },
+      body,
+    });
+    if (answer.message) tell(plain(answer.message));
     else if (value === undefined) tell(`Done: ${plain(row.label)}`);
-    if (answer.rows && pathText(steps) === pathText(path)) page = answer;
-    render(!!answer.problem);
+    const now = await load(steps, true);
+    if (now.rows && pathText(steps) === pathText(path)) page = now;
+    render(!answer.ok);
     return answer;
   }
 
@@ -91,7 +84,7 @@ const trainer = (() => {
     const answer = await load([...path], true);
     if (pathText(steps) !== pathText(path)) return;
     $('tspin').hidden = true;
-    problem = answer.problem || '';
+    problem = answer.message || '';
     page = answer.rows ? answer : null;
     refreshedAt = Date.now();
     render(true);
@@ -108,9 +101,8 @@ const trainer = (() => {
       const found = known.get(pathText(steps)) || (await load(steps, false));
       if (!found.rows || titles.has(found.title)) continue;
       titles.add(found.title);
-      found.rows.forEach((row, i) => {
-        if (row.kind === 'page' && !row.changes && !row.missing && steps.length < 7) next.push([...steps, i]);
-      });
+      for (const row of found.rows)
+        if (row.kind === 'page' && !row.changes && !isMissing(row) && steps.length < 7) next.push([...steps, row.id]);
       render();
     }
     searchedAll = !next.length;
@@ -126,8 +118,8 @@ const trainer = (() => {
       if (seen.has(title)) continue;
       seen.add(title);
       const matches = rows
-        .map((row, index) => ({ steps, index, row }))
-        .filter(({ row }) => row.kind !== 'section' && !row.missing)
+        .map((row) => ({ steps, row }))
+        .filter(({ row }) => row.kind !== 'section' && !isMissing(row))
         .filter(({ row }) => {
           const text = `${row.label} ${title}`.toLowerCase();
           return wanted.every((word) => text.includes(word));
@@ -146,6 +138,7 @@ const trainer = (() => {
     return element;
   }
 
+  const isMissing = (row) => row.available === false; /* in this version of the game */
   const places = (row) => row.decimals || 0;
   const withUnit = (row, value) => (+value).toFixed(places(row)) + (row.unit || '');
 
@@ -157,7 +150,7 @@ const trainer = (() => {
       box.className = 'switch';
       box.setAttribute('role', 'switch');
       box.setAttribute('aria-label', plain(row.label));
-      box.onchange = () => set(box.checked ? 1 : 0);
+      box.onchange = () => set(box.checked);
       item.append(box);
       return (now) => (box.checked = !!now.value);
     },
@@ -178,7 +171,7 @@ const trainer = (() => {
         current = Math.min(row.max, Math.max(row.min, to));
         input.value = current;
         value.textContent = withUnit(row, current);
-        set(current.toFixed(places(row)));
+        set(+current.toFixed(places(row)));
       };
       input.oninput = () => isSlider && (value.textContent = withUnit(row, input.value));
       input.onchange = () => input.value !== '' && change(+input.value);
@@ -196,28 +189,10 @@ const trainer = (() => {
     },
 
     choice(item, row, set) {
-      if (!row.names) {
-        const line = document.createElement('div');
-        line.className = 'stepper';
-        const value = document.createElement('span');
-        value.className = 'value';
-        let current = row.value;
-        const move = (by) => set((current + by + row.count) % row.count);
-        line.append(
-          button('−', `Previous ${plain(row.label)}`, () => move(-1)),
-          value,
-          button('+', `Next ${plain(row.label)}`, () => move(1)),
-        );
-        item.append(line);
-        return (now) => {
-          current = now.value;
-          value.textContent = `${now.value + 1} of ${row.count}`;
-        };
-      }
       const list = document.createElement('select');
       list.setAttribute('aria-label', plain(row.label));
       row.names.forEach((name, i) => list.append(new Option(plain(name), i)));
-      list.onchange = () => set(list.value);
+      list.onchange = () => set(+list.value);
       item.append(list);
       return (now) => (list.value = now.value);
     },
@@ -234,7 +209,7 @@ const trainer = (() => {
   let picked = 0;
   let isPicking = false;
   let isTryingOn = false;
-  const canUse = (row) => !row.missing && (row.kind === 'action' || (row.use && !controls[row.kind]));
+  const canUse = (row) => !isMissing(row) && row.kind === 'action';
   function pick(at) {
     const list = $('rows');
     const entry = shown[at];
@@ -245,7 +220,7 @@ const trainer = (() => {
     pictures.look(entry.row, b.querySelector('.ic'));
     $('stageu').onclick = async () => {
       $('stageu').disabled = true;
-      await change(entry.steps, entry.index, entry.row);
+      await change(entry.steps, entry.row);
       $('stageu').disabled = false;
     };
   }
@@ -276,8 +251,8 @@ const trainer = (() => {
     for (let steps = path; steps.length; ) {
       steps = steps.slice(0, -1);
       const rows = known.get(pathText(steps))?.rows || [];
-      const index = rows.findIndex((r) => r.label === BACK && !r.missing);
-      if (index >= 0) return { steps, index, row: rows[index] };
+      const row = rows.find((r) => r.label === BACK && !isMissing(r));
+      if (row) return { steps, row };
     }
     return null;
   }
@@ -288,13 +263,13 @@ const trainer = (() => {
     if (!b.children.length) b.innerHTML = phosphor('arrowcounterclockwise') + `<span>${BACK}</span>`;
     b.onclick = async () => {
       b.disabled = true;
-      await change(back.steps, back.index, back.row);
+      await change(back.steps, back.row);
       b.disabled = false;
     };
     return !!back;
   }
 
-  function makeRow({ steps, index, row }, at) {
+  function makeRow({ steps, row }, at) {
     const item = document.createElement('li');
     const title = steps && known.get(pathText(steps))?.title; /* headings of search results have no steps */
     if (row.kind === 'section') {
@@ -308,17 +283,17 @@ const trainer = (() => {
     const name = document.createElement('b');
     name.textContent = plain(row.label);
     text.append(name);
-    const about = row.missing ? 'Not in this version of the game' : plain(row.about || '');
+    const about = isMissing(row) ? 'Not in this version of the game' : plain(row.about || '');
     if (about) {
       const small = document.createElement('small');
       small.textContent = about;
       text.append(small);
     }
-    if (row.missing) {
+    if (isMissing(row)) {
       item.className = 'missing';
       item.append(rowIcon(row.label, title), text);
     } else if (row.kind === 'page') {
-      const link = button('', '', () => open([...steps, index]));
+      const link = button('', '', () => open([...steps, row.id]));
       link.className = 'open';
       link.innerHTML = icon('next');
       link.prepend(rowIcon(row.label, title), text);
@@ -339,7 +314,7 @@ const trainer = (() => {
         item.addEventListener('focusin', item.onmouseenter);
       } else item.onmouseenter = pictures.hide;
       item.append(sign, text);
-      const control = controls[row.kind]?.(item, row, (value) => change(steps, index, row, value));
+      const control = controls[row.kind]?.(item, row, (value) => change(steps, row, value));
       const update =
         control &&
         ((now) => {
@@ -348,11 +323,11 @@ const trainer = (() => {
         });
       update?.(row);
       item.update = update;
-      if (row.kind === 'action' || row.use) {
+      if (row.kind === 'action' || row.press) {
         const verb = isTryingOn ? 'Try on' : 'Use';
         const b = button(verb, `${verb} ${plain(row.label)}`, async () => {
           b.disabled = true;
-          await change(steps, index, row);
+          await change(steps, row);
           b.disabled = false;
         });
         item.append(b);
@@ -367,7 +342,7 @@ const trainer = (() => {
     const isSearch = words().length > 0;
     const entries = isSearch
       ? results()
-      : (page?.rows || []).map((row, index) => ({ steps: [...path], index, row }));
+      : (page?.rows || []).map((row) => ({ steps: [...path], row }));
     $('ttitle').textContent = isSearch ? 'Results' : plain(page?.title || (path.length ? '…' : 'Main Menu'));
     $('tback').hidden = isSearch || !path.length;
     const pages = known.size;
@@ -383,14 +358,14 @@ const trainer = (() => {
 
     isTryingOn = showBack(isSearch);
     const key = JSON.stringify(
-      entries.map(({ steps, index, row }) => [
+      entries.map(({ steps, row }) => [
         steps,
-        index,
+        row.id,
         row.kind,
         row.label,
-        row.missing,
+        row.available,
         row.max,
-        row.count,
+        row.names?.length,
       ]),
     );
     const list = $('rows');
@@ -439,7 +414,7 @@ const trainer = (() => {
     if (!page && isIdle && Date.now() - refreshedAt > REFRESH) {
       refreshedAt = Date.now();
       open([...path]);
-    } else if (page?.steady && isIdle && Date.now() - refreshedAt > REFRESH) {
+    } else if (page && !page.changes && isIdle && Date.now() - refreshedAt > REFRESH) {
       refreshedAt = Date.now();
       const steps = [...path];
       load(steps, true).then((answer) => {
@@ -450,14 +425,14 @@ const trainer = (() => {
     }
   }
 
-  /* Rows of the menu that belong to the map. They are looked up by their labels, as their places may change. */
+  /* Rows of the menu that belong to the map. */
   const OPTIONS = [
-    { page: 'Wanted Level Menu', row: 'Police on map', ph: 'policecar' },
-    { page: 'Wanted Level Menu', row: 'Police ignore me', ph: 'detective' },
-    { page: 'Wanted Level Menu', row: 'Never wanted', ph: 'shieldcheck' },
-    { page: 'Wanted Level Menu', row: 'Clear wanted level', text: 'Clear stars', ph: 'star' },
-    { page: 'Teleport Menu', row: 'Auto teleport to waypoint', text: 'Auto waypoint', ph: 'navigationarrow' },
-    { page: 'Misc Menu', below: 'Map Menu', row: 'Show the name of each area', text: 'Area names', ph: 'maptrifold' },
+    { page: 'wanted_level_menu', id: 'police_on_map', row: 'Police on map', ph: 'policecar' },
+    { page: 'wanted_level_menu', id: 'police_ignore_me', row: 'Police ignore me', ph: 'detective' },
+    { page: 'wanted_level_menu', id: 'never_wanted', row: 'Never wanted', ph: 'shieldcheck' },
+    { page: 'wanted_level_menu', id: 'clear_wanted_level', row: 'Clear stars', ph: 'star' },
+    { page: 'teleport_menu', id: 'auto_teleport_to_waypoint', row: 'Auto waypoint', ph: 'navigationarrow' },
+    { page: 'misc_menu/map_menu', id: 'show_the_name_of_each_area', row: 'Area names', ph: 'maptrifold' },
   ];
   const OPTIONS_REFRESH = 5000;
   let optionsAt = 0;
@@ -465,52 +440,28 @@ const trainer = (() => {
   let areOptionsOpen = false;
   let policeSeen = 0;
 
-  function pathTo({ page: name, below }) {
-    const steps = [];
-    for (const label of [name, below].filter(Boolean)) {
-      const index = known.get(pathText(steps))?.rows.findIndex((r) => r.kind === 'page' && r.label === label);
-      if (!(index >= 0)) return null;
-      steps.push(index);
-    }
-    return steps;
-  }
-  function optionNow(option) {
-    const steps = pathTo(option);
-    const rows = steps && known.get(pathText(steps))?.rows;
-    const index = rows ? rows.findIndex((r) => r.label === option.row && !r.missing) : -1;
-    return index < 0 ? null : { steps, index, row: rows[index] };
-  }
+  const optionNow = (option) => known.get(option.page)?.rows.find((r) => r.id === option.id && !isMissing(r));
 
   /* All of them while they are shown, or only the police while there are marks that may be theirs. */
   async function readOptions() {
     if (isReadingOptions || Date.now() - optionsAt < OPTIONS_REFRESH) return;
     isReadingOptions = true;
-    const done = new Set();
-    for (const option of areOptionsOpen ? OPTIONS : OPTIONS.slice(0, 1)) {
-      if (!known.has('-')) await load([], false);
-      if (option.below && !pathTo(option)) {
-        const above = pathTo({ page: option.page });
-        if (above) await load(above, false);
-      }
-      const steps = pathTo(option);
-      if (!steps || done.has(pathText(steps))) continue;
-      done.add(pathText(steps));
-      await load(steps, false);
-    }
+    const pages = new Set((areOptionsOpen ? OPTIONS : OPTIONS.slice(0, 1)).map((option) => option.page));
+    for (const name of pages) await load(name.split('/'), false);
     optionsAt = Date.now();
     isReadingOptions = false;
     showOptions();
   }
 
   async function useOption(option, b) {
-    const now = optionNow(option);
-    if (!now) return;
-    const isToggle = now.row.kind === 'toggle';
+    const row = optionNow(option);
+    if (!row) return;
+    const isToggle = row.kind === 'toggle';
     b.disabled = true;
-    const answer = await change(now.steps, now.index, now.row, isToggle ? (now.row.value ? 0 : 1) : undefined);
+    const answer = await change(option.page.split('/'), row, isToggle ? !row.value : undefined);
     b.disabled = false;
-    if (answer.problem) say(answer.problem, 'bad');
-    else say(isToggle ? `${option.row}: ${now.row.value ? 'off' : 'on'}.` : 'Done.', 'ok');
+    if (!answer.ok) say(answer.message, 'bad');
+    else say(isToggle ? `${option.row}: ${row.value ? 'off' : 'on'}.` : 'Done.', 'ok');
     showOptions();
   }
 
@@ -520,7 +471,7 @@ const trainer = (() => {
       OPTIONS.forEach((option) => {
         const b = button('', '', () => useOption(option, b));
         b.innerHTML = phosphor(option.ph) + '<span></span>';
-        b.lastChild.textContent = option.text || option.row;
+        b.lastChild.textContent = option.row;
         list.append(b);
       });
     OPTIONS.forEach((option, i) => {
@@ -528,7 +479,7 @@ const trainer = (() => {
       const b = list.children[i];
       b.classList.toggle('off', !now);
       b.setAttribute('aria-disabled', !now);
-      if (now?.row.kind === 'toggle') b.setAttribute('aria-pressed', !!now.row.value);
+      if (now?.kind === 'toggle') b.setAttribute('aria-pressed', !!now.value);
       else b.removeAttribute('aria-pressed');
     });
     const head = $('optb');
@@ -537,7 +488,7 @@ const trainer = (() => {
     const count = policeSeen && isPoliceOnMap() ? `${policeSeen} police near` : '';
     if (head.children[2].textContent !== count) head.children[2].textContent = count;
   }
-  const isPoliceOnMap = () => !!optionNow(OPTIONS[0])?.row.value;
+  const isPoliceOnMap = () => !!optionNow(OPTIONS[0])?.value;
 
   function options() {
     const isUsable = need === '' && trainer.isThere;

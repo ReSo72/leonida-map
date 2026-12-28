@@ -95,7 +95,7 @@ def main():
         'tiles': tile_ranges(), 'markers': markers(), 'icons': P, 'kinds': CATS, 'labels': labels,
         'phosphor': json.loads(read('data/phosphor.json')),
     }
-    script = read('web/map.js') + read('web/row_icons.js') + read('web/bc7.js') + read('web/pictures.js') + read('web/trainer.js') + '\nstart();\n'
+    script = read('web/map.js') + read('web/row_icons.js') + read('web/pictures.js') + read('web/trainer.js') + '\nstart();\n'
     text = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
     page = read('web/index.html')
     for mark, value in (('/*VER*/0', str(int(time.time()))),

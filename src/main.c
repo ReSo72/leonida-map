@@ -1,10 +1,11 @@
 /* leonida-map: a browser map and trainer for GTA VI (01.002.001 and 01.003.001) on the PS5.
  *
  * Serves one page on port 8113. It never attaches to the game. It reads the game's memory through the kernel, and leaves
- * what the player asks for to the menu that runs in the game: OpenLeonidaMenu takes requests from a file, and
- * OpenLeonidaLoader from a few of its variables. For the local network only. */
+ * what the player asks for to the menu that runs in the game: OpenLeonidaMenu has an HTTP API, and OpenLeonidaLoader takes
+ * requests from a few of its variables. For the local network only. */
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -31,6 +32,7 @@
 #include <ps5/klog.h>
 #include <ps5/mdbg.h>
 
+#include "menu_api.h"
 #include "offsets.h"
 #include "spots.h"
 
@@ -57,13 +59,9 @@ static const struct places *_Atomic in_game = versions; /* set by find_world() *
 #define CTRL_MAGIC 0x324c4e454d534242ul
 #define SCRATCH_ROW 1549
 #define ROW 32
-/* OpenLeonidaMenu: its loader holds a lock and takes requests from a file */
+/* OpenLeonidaMenu: its loader holds a lock for as long as it runs */
 #define OL_MENU 1ul /* in place of the image of OpenLeonidaLoader's menu */
 #define OL_LOCK "/data/openleonida/loader.lock"
-#define OL_REQUEST "/data/openleonida/request"
-#define OL_REPLY "/data/openleonida/reply"
-#define OL_REPLY_MAX 0x8000
-#define OL_PORT 8114 /* newer ones take the same lines over HTTP */
 #define OL_SLOT "/data/pldmgr/payloads/local/openleonidamenu"
 #define TILES "/data/leonida-web/tiles.bin"
 #define LEVELS 7
@@ -80,8 +78,8 @@ static const struct places *_Atomic in_game = versions; /* set by find_world() *
 #define NAMES 1024
 #define TEXT_LEN 1024
 #define MARKS "/data/leonida-web/marks.bin" /* a digit for each place, then each secret: 1 starred, 2 found */
-#define PICS "/data/leonida-web/pics" /* pictures of the game that the page asked for, one file each */
-#define PIC_MAX 0x100000u /* the largest is 512 x 256: 128 KB */
+#define PICS "/data/leonida-web/pics" /* where older versions kept pictures of the game */
+#define ASK_MAX 1024 /* a request for the menu, as JSON */
 #define NOTES "/data/leonida-web/notes.json" /* pins and missions seen, written by the page */
 #define NOTES_MAX 32768
 #define PAGE "/data/leonida-web/page.html" /* a newer page than the built-in one, so a new look needs no restart */
@@ -188,6 +186,28 @@ static int ol_running(void)
 	return k;
 }
 
+/* What is missing to use OpenLeonidaMenu, or "". Its server runs when the player allows it. Asked at most once a second. */
+static const char *ol_need(void)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static time_t asked;
+	static const char *need = "allow";
+	const time_t now = time(NULL);
+	pthread_mutex_lock(&lock);
+	if (now != asked) {
+		struct menu_answer a;
+		const enum menu_reach reach = menu_api("GET", "/v1/info", NULL, 2, &a);
+		asked = now;
+		/* a loader that is busy for a moment is no reason to say that something is missing */
+		if (reach == MENU_CLOSED) need = "allow";
+		else if (reach == MENU_ANSWERED) need = a.status == 200 && strstr(a.body, "\"api\":") ? "" : "old";
+		free(a.body);
+	}
+	const char *k = need;
+	pthread_mutex_unlock(&lock);
+	return k;
+}
+
 /* GTA VI in the world, in a version that is known: its base, else 0 */
 static uint64_t find_world(int pid, float p[4]);
 
@@ -201,7 +221,10 @@ static uint64_t find_menu(int *pid, const char **need, float p[4], int *has_pos)
 	if ((*pid = find_game()) <= 0) return 0;
 	*has_pos = find_world(*pid, p) != 0;
 	*need = *has_pos ? "menu" : "world";
-	if (*has_pos && ol_running()) return *need = "", OL_MENU;
+	if (*has_pos && ol_running()) {
+		*need = ol_need();
+		return **need ? 0 : OL_MENU;
+	}
 	if (rd(*pid, CTRL, &magic, 8) || magic != CTRL_MAGIC || rd(*pid, CTRL + 0x20, &image, 8) || !image) return 0;
 	*need = "version";
 	if (rd(*pid, image + SYM_kPlaces, sig, ROW) || memcmp(sig, kPlacesSig, ROW)) return 0;
@@ -645,99 +668,23 @@ static size_t read_live(char *out, size_t cap)
 	return n;
 }
 
-/* Leave a request for the loader of OpenLeonidaMenu. It removes the file when it takes it; one that nobody takes is withdrawn. */
-static const char *ol_send(const char *line, int *ok)
-{
-	const size_t k = strlen(line);
-	const int f = open(OL_REQUEST ".new", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-	const int done = f >= 0 && write(f, line, k) == (ssize_t)k;
-	if (f >= 0) close(f);
-	*ok = 0;
-	if (!done || rename(OL_REQUEST ".new", OL_REQUEST)) return unlink(OL_REQUEST ".new"), "Could not write the request.";
-	for (int i = 0; i < 200; i++) {
-		usleep(10000);
-		if (access(OL_REQUEST, F_OK)) return *ok = 1, "Sent to the game.";
-	}
-	return unlink(OL_REQUEST), "The menu did not take the request. It may still be starting, or too old for this page.";
-}
-
 static void send_all(int fd, const char *p, size_t n);
 
-/* The same over HTTP: the JSON answer to free, or NULL when the menu does not listen, which only older ones do not. When
- * it listens but the answer does not come, *why says so. */
-static char *ol_http(const char *line, size_t *n, const char **why)
-{
-	char q[320], *b = NULL;
-	struct sockaddr_in a = {0};
-	struct timeval t = {4, 0}; /* the menu itself gives up after less than 3 s */
-	const int len = snprintf(q, sizeof q, "POST /request HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Length: %zu\r\n\r\n%s", OL_PORT, strlen(line), line);
-	const int s = socket(AF_INET, SOCK_STREAM, 0);
-	*why = NULL;
-	if (s < 0) return NULL;
-	a.sin_len = sizeof a, a.sin_family = AF_INET, a.sin_port = htons(OL_PORT), a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
-	if (!connect(s, (struct sockaddr *)&a, sizeof a)) {
-		size_t k = 0;
-		ssize_t got;
-		*why = "The menu did not answer.";
-		send_all(s, q, (size_t)len);
-		if ((b = malloc(OL_REPLY_MAX + 1)))
-			while (k < OL_REPLY_MAX && (got = recv(s, b + k, OL_REPLY_MAX - k, 0)) > 0) k += (size_t)got;
-		if (b) b[k] = 0;
-		const char *body = b ? strstr(b, "\r\n\r\n") : NULL;
-		const char *size = b ? strcasestr(b, "\r\nContent-Length: ") : NULL;
-		*n = body ? k - (size_t)(body + 4 - b) : 0;
-		if (*n && size && size < body && strtoul(size + 18, NULL, 10) == *n) memmove(b, body + 4, *n + 1);
-		else free(b), b = NULL;
-	}
-	close(s);
-	return b;
-}
-
+/* z below -9000 is for the ground */
 static const char *ol_teleport(float x, float y, float z, int *ok)
 {
-	static char said[128];
-	char b[96], *json;
-	const char *why;
-	size_t n;
-	if (z > -9000.0f) snprintf(b, sizeof b, "teleport %.2f %.2f %.2f\n", x, y, z);
-	else snprintf(b, sizeof b, "teleport %.2f %.2f\n", x, y);
+	static char said[160]; /* game_lock is held */
+	char b[96];
+	struct menu_answer a;
+	if (z > -9000.0f) snprintf(b, sizeof b, "{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f}", x, y, z);
+	else snprintf(b, sizeof b, "{\"x\":%.2f,\"y\":%.2f}", x, y);
 	*ok = 0;
-	if ((json = ol_http(b, &n, &why))) {
-		const char *problem = strstr(json, "\"problem\":\"");
-		snprintf(said, sizeof said, "%.*s", problem ? (int)strcspn(problem + 11, "\"") : 0, problem ? problem + 11 : "");
-		*ok = problem && !*said;
-		free(json);
-		return *ok ? "Sent to the game." : said;
-	}
-	return why ? why : ol_send(b, ok);
-}
-
-
-/* Ask the menu for one of its pages, or to use a row first: `what` is page, use or set, `rest` all that comes after the
- * id. Returns the JSON answer to free, or NULL with the reason. Call it with game_lock held. */
-static char *ol_ask(const char *what, const char *rest, size_t *n, const char **why)
-{
-	static unsigned id;
-	char line[160], start[32];
-	int ok;
-	if (!id) id = (unsigned)time(NULL);
-	id++;
-	snprintf(line, sizeof line, "%s %u %s\n", what, id, rest);
-	const int k = snprintf(start, sizeof start, "{\"id\":%u,", id);
-	char *http = ol_http(line, n, why);
-	if (http || *why) return http;
-	unlink(OL_REPLY);
-	*why = ol_send(line, &ok);
-	if (!ok) return NULL;
-	for (int i = 0; i < 150; i++) {
-		usleep(10000);
-		char *b = read_file(OL_REPLY, OL_REPLY_MAX, n);
-		if (b && *n > (size_t)k && !memcmp(b, start, (size_t)k)) return b;
-		free(b);
-	}
-	*why = "The menu did not answer. Close the pause menu, or update the menu if it is an old one.";
-	return NULL;
+	const enum menu_reach reach = menu_api("POST", "/v1/teleport", b, 6, &a);
+	if (reach != MENU_ANSWERED) return "The menu did not answer.";
+	*ok = a.status == 200;
+	if (!*ok && !menu_text(a.body, "message", said, sizeof said)) strcpy(said, "The menu refused.");
+	free(a.body);
+	return *ok ? "Sent to the game." : said;
 }
 
 /* The same actions as the numbers of OpenLeonidaLoader's menu; p is where the player is */
@@ -905,91 +852,19 @@ static int save_notes(const char *b, size_t n)
 	return ok;
 }
 
-/* A texture that the game has loaded, as "LPIC", width, height and its blocks from left to right. The game keeps them as the
- * graphics chip wants them: in tiles, and in those along a curve. Only the kinds that its pictures have: BC7 or BC1 (half
- * the size), one level, in standard tiles of 64 KB or 4 KB. */
-static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
+/* Older versions kept the pictures of the game here. The menu sends them now. */
+static void forget_pictures(void)
 {
-	/* which bit of x (0 to 7) or y (8 and up) each bit of a block's place in its tile is, from the lowest */
-	static const uint8_t wide[] = {8, 9, 0, 1, 10, 2, 11, 3, 12, 4, 13, 5}, half[] = {0, 8, 9, 1, 2, 10, 3, 11, 4};
-	uint8_t t[0x80], again[0x80];
-	uint32_t chip[4];
-	uint64_t data, chip_at;
-	uint16_t size[2];
-	uint32_t bytes;
-	*why = "The picture could not be read.";
-	if (rd(pid, at, t, sizeof t)) return NULL;
-	memcpy(&data, t + 0x18, 8), memcpy(&size, t + 0x38, 4), memcpy(&bytes, t + 0x54, 4), memcpy(&chip_at, t + 0x78, 8);
-	if (rd(pid, chip_at, chip, sizeof chip)) return NULL;
-	const uint32_t levels = chip[3] >> 16 & 15, order = chip[3] >> 20 & 31;
-	const int is_bc7 = t[0x3f] == 98 || t[0x3f] == 99, is_bc1 = t[0x3f] == 71 || t[0x3f] == 72;
-	const uint8_t *way = is_bc1 ? half : wide;
-	const uint32_t unit = is_bc1 ? 8 : 16, bits = is_bc1 ? 9 : order == 5 ? 8 : 12;
-	const uint32_t tw = 1u << (bits + 1) / 2, th = 1u << bits / 2, tile = 1u << bits;
-	const uint32_t w = (size[0] + 3u) / 4, h = (size[1] + 3u) / 4, across = (w + tw - 1) / tw, down = (h + th - 1) / th;
-	if (!w || !h || (!is_bc7 && !is_bc1) || levels || (order != 5 && (order != 9 || is_bc1)) || bytes > PIC_MAX ||
-	    bytes != (uint64_t)across * down * tile * unit) {
-		klog_printf("[leonida-web] picture of another kind: %ux%u, format %u, %u levels, order %u, %u bytes\n", size[0], size[1], t[0x3f], levels, order, bytes);
-		return *why = "This kind of picture is not supported.", NULL;
-	}
-	uint8_t *raw = malloc(bytes);
-	char *out = malloc(8 + (size_t)w * h * unit);
-	int ok = raw && out;
-	for (uint32_t o = 0; ok && o < bytes; o += 0x1000) ok = !rd(pid, data + o, raw + o, 0x1000);
-	/* still the same one, so the game did not put something else there meanwhile */
-	ok = ok && !rd(pid, at, again, sizeof again) && !memcmp(t, again, sizeof t);
-	if (ok) {
-		memcpy(out, "LPIC", 4), memcpy(out + 4, size, 4);
-		for (uint32_t y = 0; y < h; y++)
-			for (uint32_t x = 0; x < w; x++) {
-				uint32_t i = 0;
-				for (uint32_t b = 0; b < bits; b++) i |= ((way[b] & 8 ? y : x) >> (way[b] & 7) & 1) << b;
-				memcpy(out + 8 + (size_t)(y * w + x) * unit, raw + ((size_t)(y / th * across + x / tw) * tile + i) * unit, unit);
-			}
-		*n = 8 + (size_t)w * h * unit;
-	} else free(out), out = NULL;
-	free(raw);
-	return out;
-}
-/* From the console's own copies, or else from the game: the menu has it loaded, which takes a few frames. */
-static char *get_picture(uint64_t name, size_t *n, const char **why)
-{
-	char file[96], what[32];
-	snprintf(file, sizeof file, PICS "/%016lx", (unsigned long)name);
-	char *b = read_file(file, 8 + PIC_MAX, n);
-	if (b && *n > 8 && !memcmp(b, "LPIC", 4)) return b;
-	free(b), b = NULL;
-	snprintf(what, sizeof what, "0x%lx", (unsigned long)name);
-	for (int i = 0; i < 40 && !b; i++) {
-		int pid, has_pos;
-		float p[4];
-		const char *need;
-		size_t k = 0;
-		char *json = NULL;
-		uint64_t at = 0;
-		pthread_mutex_lock(&game_lock);
-		*why = "The game or its menu is not ready.";
-		if (find_menu(&pid, &need, p, &has_pos) == OL_MENU && (json = ol_ask("picture", what, &k, why))) {
-			const char *t = strstr(json, "\"texture\":\"0x");
-			at = t ? strtoul(t + 13, NULL, 16) : 0;
-			*why = t ? "The game has no such picture." : "The menu did not give a picture.";
-			if (!t) i = 40;
-			if (at) b = read_picture(pid, at, n, why), i = 40;
-		} else i = 40;
-		pthread_mutex_unlock(&game_lock);
-		free(json);
-		if (!b && i < 40) usleep(50000);
-	}
-	if (!b) return NULL;
-	char part[104];
-	snprintf(part, sizeof part, "%s.new", file);
-	mkdir(PICS, 0777);
-	const int f = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-	if (f >= 0) {
-		const int ok = write(f, b, *n) == (ssize_t)*n;
-		if (close(f) || !ok || rename(part, file)) unlink(part);
-	}
-	return b;
+	char path[96];
+	DIR *d = opendir(PICS);
+	if (!d) return;
+	for (struct dirent *e; (e = readdir(d));)
+		if (strspn(e->d_name, "0123456789abcdef") == 16 && (!e->d_name[16] || !strcmp(e->d_name + 16, ".new"))) {
+			snprintf(path, sizeof path, PICS "/%.20s", e->d_name);
+			unlink(path);
+		}
+	closedir(d);
+	rmdir(PICS);
 }
 
 static void answer(int fd, const char *code, int ok, const char *msg)
@@ -997,6 +872,53 @@ static void answer(int fd, const char *code, int ok, const char *msg)
 	char b[256];
 	int n = snprintf(b, sizeof b, "{\"ok\":%s,\"msg\":\"%s\"}", ok ? "true" : "false", msg);
 	reply(fd, code, "application/json", b, (size_t)n);
+}
+
+/* The JSON object that came with a request, to free, or NULL. `n` bytes of the request are in q already. */
+static char *read_body(int fd, const char *q, size_t n, size_t max, size_t *size)
+{
+	const char *len = strcasestr(q, "\r\nContent-Length:"), *body = strstr(q, "\r\n\r\n") + 4;
+	const long want = len && len < body ? strtol(len + 17, NULL, 10) : 0;
+	size_t have = n - (size_t)(body - q);
+	char *b;
+	if (want < 2 || (size_t)want > max || have > (size_t)want || !(b = malloc((size_t)want + 1))) return NULL;
+	memcpy(b, body, have);
+	while (have < (size_t)want) {
+		const ssize_t k = recv(fd, b + have, (size_t)want - have, 0);
+		if (k <= 0) break;
+		have += (size_t)k;
+	}
+	b[have] = 0;
+	if (have != (size_t)want || b[0] != '{' || b[want - 1] != '}') return free(b), NULL;
+	*size = have;
+	return b;
+}
+
+/* Hands a request to OpenLeonidaMenu and its answer back as it is. */
+static void pass_on(int fd, const char *method, const char *target, const char *json)
+{
+	static const char refusal[] = "{\"ok\":false,\"error\":\"%s\",\"message\":\"%s\"}";
+	int pid, has_pos;
+	const char *need;
+	float p[4];
+	char b[192];
+	struct menu_answer a = {0};
+	enum menu_reach reach = MENU_CLOSED;
+	pthread_mutex_lock(&game_lock);
+	if (find_menu(&pid, &need, p, &has_pos) == OL_MENU) reach = menu_api(method, target, json, 6, &a);
+	pthread_mutex_unlock(&game_lock);
+	if (reach == MENU_ANSWERED) {
+		static const struct { int status; const char *line; } lines[] = {{200, "200 OK"}, {400, "400 Bad Request"}, {404, "404 Not Found"}, {409, "409 Conflict"}, {503, "503 Service Unavailable"}};
+		const char *line = "500 Internal Server Error";
+		for (size_t i = 0; i < sizeof lines / sizeof *lines; i++)
+			if (lines[i].status == a.status) line = lines[i].line;
+		reply_as(fd, line, a.type, a.status == 200 && !strcmp(a.type, "image/png") ? "private, max-age=31536000, immutable" : "no-store", a.body, a.n);
+		free(a.body);
+		return;
+	}
+	const int k = snprintf(b, sizeof b, refusal, reach == MENU_SILENT ? "busy" : "no_menu",
+	                       reach == MENU_SILENT ? "The menu did not answer." : "The trainer needs OpenLeonidaMenu in the game.");
+	reply(fd, "503 Service Unavailable", "application/json", b, (size_t)k);
 }
 
 static void serve(int fd)
@@ -1066,40 +988,18 @@ static void serve(int fd)
 		b[k++] = '"', b[k++] = '}';
 		return reply(fd, "200 OK", "application/json", b, k);
 	}
-	char rows[48], what[80], set_to[24] = "";
-	int at_row = 0;
-	const int is_page = sscanf(q, "GET /menu?p=%47[-.0-9]&f=%d ", rows, &at_row) == 2;
-	if (is_page || sscanf(q, "POST /row?p=%47[-.0-9]&r=%d&k=%u&v=%23[-.0-9] ", rows, &at_row, &key, set_to) >= 3) {
-		size_t k = 0;
-		const char *why = "The trainer needs OpenLeonidaMenu in the game.";
-		char *b = NULL;
-		if (!is_page && !strcasestr(q, "\r\nX-Leonida: 1\r\n")) return answer(fd, "403 Forbidden", 0, "Refused.");
-		if (is_page) snprintf(what, sizeof what, "%s %d", rows, at_row);
-		else snprintf(what, sizeof what, "%s %d %u %s", rows, at_row, key, set_to);
-		pthread_mutex_lock(&game_lock);
-		if (find_menu(&pid, &need, p, &has_pos) == OL_MENU) b = ol_ask(is_page ? "page" : *set_to ? "set" : "use", what, &k, &why);
-		pthread_mutex_unlock(&game_lock);
-		if (b) reply(fd, "200 OK", "application/json", b, k);
-		else {
-			char e[256];
-			k = (size_t)snprintf(e, sizeof e, "{\"problem\":\"%s\"}", why);
-			reply(fd, "200 OK", "application/json", e, k);
-		}
-		free(b);
-		return;
+	if (!strncmp(q, "GET /menu?p=", 12)) { /* a page, by the names of the rows that lead to it */
+		char target[320];
+		const size_t k = strspn(q + 12, "abcdefghijklmnopqrstuvwxyz0123456789_/");
+		if (k > 255 || q[12 + k] != ' ') return answer(fd, "400 Bad Request", 0, "Unknown page.");
+		snprintf(target, sizeof target, "/v1/page?path=%.*s", (int)k, q + 12);
+		return pass_on(fd, "GET", target, NULL);
 	}
 	unsigned long picture;
 	if (sscanf(q, "GET /pic?n=0x%16lx ", &picture) == 1 && picture) {
-		static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER; /* the page may ask from several tabs */
-		size_t k = 0;
-		const char *why = "";
-		pthread_mutex_lock(&one);
-		char *b = get_picture(picture, &k, &why);
-		pthread_mutex_unlock(&one);
-		if (b) reply_as(fd, "200 OK", "application/octet-stream", "private, max-age=31536000, immutable", b, k);
-		else answer(fd, "404 Not Found", 0, why);
-		free(b);
-		return;
+		char target[64];
+		snprintf(target, sizeof target, "/v1/picture?name=0x%lx", picture);
+		return pass_on(fd, "GET", target, NULL);
 	}
 	if (!strncmp(q, "GET /marks ", 11)) {
 		char b[MARK_N];
@@ -1119,21 +1019,20 @@ static void serve(int fd)
 	if (!strcasestr(q, "\r\nX-Leonida: 1\r\n")) return answer(fd, "403 Forbidden", 0, "Refused.");
 
 	if (!strncmp(q, "POST /notes ", 12)) {
-		const char *len = strcasestr(q, "\r\nContent-Length:"), *body = strstr(q, "\r\n\r\n") + 4;
-		const long want = len && len < body ? strtol(len + 17, NULL, 10) : 0;
-		size_t have = n - (size_t)(body - q);
-		if (want < 2 || want > NOTES_MAX || have > (size_t)want) return answer(fd, "400 Bad Request", 0, "Too much to save.");
-		char *b = malloc((size_t)want);
-		if (!b) return answer(fd, "500 Internal Server Error", 0, "Out of memory.");
-		memcpy(b, body, have);
-		while (have < (size_t)want) {
-			const ssize_t k = recv(fd, b + have, (size_t)want - have, 0);
-			if (k <= 0) break;
-			have += (size_t)k;
-		}
-		ok = have == (size_t)want && b[0] == '{' && b[want - 1] == '}' && save_notes(b, have);
+		size_t k = 0;
+		char *b = read_body(fd, q, n, NOTES_MAX, &k);
+		if (!b) return answer(fd, "400 Bad Request", 0, "Could not read the notes.");
+		ok = save_notes(b, k);
 		free(b);
 		return answer(fd, "200 OK", ok, ok ? "Saved." : "Could not save.");
+	}
+	if (!strncmp(q, "POST /set ", 10) || !strncmp(q, "POST /press ", 12)) {
+		size_t k = 0;
+		char *b = read_body(fd, q, n, ASK_MAX, &k);
+		if (!b) return answer(fd, "400 Bad Request", 0, "Unknown row.");
+		pass_on(fd, "POST", q[6] == 's' ? "/v1/set" : "/v1/press", b);
+		free(b);
+		return;
 	}
 	int at, value;
 	if (sscanf(q, "POST /mark?n=%d&v=%d ", &at, &value) == 2) {
@@ -1201,6 +1100,7 @@ int main(void)
 	}
 	tiles_fd = open_tiles();
 	open_marks();
+	forget_pictures();
 	klog_printf("[leonida-map] ready on port %d, map pictures %s\n", PORT, tiles_fd >= 0 ? "found" : "missing");
 	for (;;) {
 		int c = accept(s, NULL, NULL);

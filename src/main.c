@@ -1,4 +1,4 @@
-/* leonida-map: a browser map and trainer for GTA VI (PPSA38500 01.002.001) on the PS5.
+/* leonida-map: a browser map and trainer for GTA VI (01.002.001 and 01.003.001) on the PS5.
  *
  * Serves one page on port 8113. It never attaches to the game. It reads the game's memory through the kernel, and leaves
  * what the player asks for to the menu that runs in the game: OpenLeonidaMenu takes requests from a file, and
@@ -35,19 +35,28 @@
 #include "spots.h"
 
 #define PORT 8113
+/* Where things are in the game, for each version of it. Those of 01.003.001 are from OpenLeonidaMenu's files, or as far
+ * from them as before. The data itself looks the same in both. */
+struct places {
+	const char *version;
+	uint32_t ped, characters, clock; /* the characters' records have 0x530 bytes each; hour, minute, second */
+	uint32_t player, player_room; /* a stride, at +0xc a table and at +0x1c a pool, that lead from a ped's handle to its
+	                                 player record; the room is how much further on they may be */
+	uint32_t acquire_slot, acquire_fn; /* the slot holds the function, or a menu's hook */
+	uint32_t blip_pool, blip_waypoint, blip_objective, text_pool;
+	uint32_t text_manager; /* 0 when not known */
+};
+static const struct places versions[] = {
+	{"01.002.001", 0xe0dbcb0, 0xe0dbca8, 0xe0ec6e0, 0xe0ece4c, 0, 0xa6caff0, 0x1b53b30, 0xeb69488, 0xb392958, 0xb393110, 0xeb6b238, 0xc71fce0},
+	{"01.003.001", 0xdff8000, 0xdff7ff8, 0xe008a30, 0xe00919c, 0xe0, 0xa626ec0, 0x1d4fbf0, 0xea85b98, 0xb2ec338, 0xb2ecad0, 0xea87968, 0},
+};
+#define VERSIONS (int)(sizeof versions / sizeof *versions)
+static const struct places *_Atomic in_game = versions; /* set by find_world() */
+#define AT(place) (in_game->place - 0x400000ul)
 #define CTRL 0x9200000000ul
 #define CTRL_MAGIC 0x324c4e454d534242ul
-#define LOCAL_PED (0x0e0dbcb0ul - 0x400000ul)
 #define SCRATCH_ROW 1549
 #define ROW 32
-#define ACQUIRE_SLOT (0x0a6caff0ul - 0x400000ul) /* holds base + ACQUIRE_FN (or the menu's hook) in 01.002.001 */
-#define CLOCK (0x0e0ec6e0ul - 0x400000ul) /* hour, minute, second */
-#define PLAYER_STRIDE (0x0e0ece4cul - 0x400000ul) /* these three lead from a ped's handle to its player record */
-#define PLAYER_TABLE (0x0e0ece58ul - 0x400000ul)
-#define PLAYER_POOL (0x0e0ece68ul - 0x400000ul)
-#define CHARACTERS (0x0e0dbca8ul - 0x400000ul) /* the characters' records, 0x530 bytes each */
-#define ACQUIRE_FN (0x01b53b30ul - 0x400000ul)
-#define KNOWN_CODE (0x033555f0ul - 0x400000ul) /* code that is only there in 01.002.001 */
 /* OpenLeonidaMenu: its loader holds a lock and takes requests from a file */
 #define OL_MENU 1ul /* in place of the image of OpenLeonidaLoader's menu */
 #define OL_LOCK "/data/openleonida/loader.lock"
@@ -59,18 +68,13 @@
 #define TILES "/data/leonida-web/tiles.bin"
 #define LEVELS 7
 /* the game's own map markers; offsets as in OpenLeonidaLoader's objective_pos() */
-#define BLIP_POOL (0x0eb69488ul - 0x400000ul)
-#define BLIP_WAYPOINT (0x0b392958ul - 0x400000ul)
-#define BLIP_OBJECTIVE (0x0b393110ul - 0x400000ul)
 #define BLIP_SIZE 0x150
 /* the objective line at the bottom of the screen: char[512] at +0x130, on screen at +0x535 */
-#define TEXT_MANAGER (0x0c71fce0ul - 0x400000ul)
 #define TEXT_AT 0x130
 #define TEXT_SHOWN 0x535
 #define BLIP_MAX 4096
 #define LIVE_MAX 500
 /* the game's loaded text files: a pool of files, each a hash table from label to text */
-#define TEXT_POOL (0x0eb6b238ul - 0x400000ul)
 #define FILE_MAX 256
 #define NAME_LEN 96
 #define NAMES 1024
@@ -184,7 +188,7 @@ static int ol_running(void)
 	return k;
 }
 
-/* GTA VI 01.002.001 in the world: its base, else 0 */
+/* GTA VI in the world, in a version that is known: its base, else 0 */
 static uint64_t find_world(int pid, float p[4]);
 
 /* The menu's image in the game, or 0 with what is missing. Checked before every write: the game may have restarted. */
@@ -205,19 +209,67 @@ static uint64_t find_menu(int *pid, const char **need, float p[4], int *has_pos)
 	return *has_pos ? image : 0;
 }
 
+static char *read_file(const char *path, size_t max, size_t *n);
+int sceKernelGetAppInfo(pid_t pid, void *info);
+/* Asked for in the console's own file about the game that runs. */
+static int installed_version(int pid, char out[16])
+{
+	uint8_t info[0x80] = {0};
+	char path[64], *k;
+	const char *title = NULL;
+	size_t n;
+	*out = 0;
+	if (sceKernelGetAppInfo(pid, info)) return 0;
+	for (int i = 0; i < 2 && !title; i++) {
+		static const char titles[2][10] = {"PPSA38500", "PPSA01547"};
+		for (size_t o = 0; o + 9 <= sizeof info && !title; o++)
+			if (!memcmp(info + o, titles[i], 9)) title = titles[i];
+	}
+	if (!title) return 0;
+	snprintf(path, sizeof path, "/system_data/priv/appmeta/%s/param.json", title);
+	char *b = read_file(path, 1 << 20, &n);
+	if (b && (k = strstr(b, "\"contentVersion\""))) sscanf(k + 16, " : \"%15[0-9.]\"", out);
+	free(b);
+	return *out != 0;
+}
+/* Which version runs. The slot tells, and once a menu has taken it, the version that is installed. */
+static int find_version(int pid, uint64_t base)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static int known_pid;
+	static time_t asked;
+	const time_t now = time(NULL);
+	char name[16];
+	pthread_mutex_lock(&lock);
+	int ok = pid == known_pid;
+	if (!ok && now != asked) {
+		asked = now;
+		for (int i = 0; i < VERSIONS && !ok; i++) {
+			uint64_t fn = 0;
+			if (!rd(pid, base + versions[i].acquire_slot - 0x400000ul, &fn, 8) && fn == base + versions[i].acquire_fn - 0x400000ul) in_game = &versions[i], ok = 1;
+		}
+		if (!ok) { /* some code that is only there in 01.002.001 */
+			static const uint8_t known[16] = {0x8b, 0x0d, 0x62, 0x06, 0xbd, 0x09, 0x85, 0xc9, 0x0f, 0x84, 0xe4, 0x00, 0x00, 0x00, 0x55, 0x41};
+			uint8_t code[16];
+			if (!rd(pid, base + 0x33555f0ul - 0x400000ul, code, 16) && !memcmp(code, known, 16)) in_game = versions, ok = 1;
+		}
+		if (!ok && installed_version(pid, name))
+			for (int i = 0; i < VERSIONS && !ok; i++)
+				if (!strcmp(name, versions[i].version)) in_game = &versions[i], ok = 1;
+		if (ok) known_pid = pid, klog_printf("[leonida-web] game version %s\n", in_game->version);
+	}
+	pthread_mutex_unlock(&lock);
+	return ok;
+}
+
 static uint64_t find_world(int pid, float p[4])
 {
 	const intptr_t base = game_base(pid);
-	uint64_t ped = 0, magic = 0, fn = 0;
+	uint64_t ped = 0;
 	float at[3], fwd[2];
 	int16_t cell[2];
-	if (base <= 0 || rd(pid, (uint64_t)base + ACQUIRE_SLOT, &fn, 8)) return 0;
-	if (fn != (uint64_t)base + ACQUIRE_FN && (rd(pid, CTRL, &magic, 8) || magic != CTRL_MAGIC)) { /* another menu took that place */
-		static const uint8_t known[16] = {0x8b, 0x0d, 0x62, 0x06, 0xbd, 0x09, 0x85, 0xc9, 0x0f, 0x84, 0xe4, 0x00, 0x00, 0x00, 0x55, 0x41};
-		uint8_t code[16];
-		if (rd(pid, (uint64_t)base + KNOWN_CODE, code, 16) || memcmp(code, known, 16)) return 0;
-	}
-	if (rd(pid, (uint64_t)base + LOCAL_PED, &ped, 8) || !ped) return 0;
+	if (base <= 0 || !find_version(pid, (uint64_t)base)) return 0;
+	if (rd(pid, (uint64_t)base + AT(ped), &ped, 8) || !ped) return 0;
 	if (rd(pid, ped + 0x70, at, 12) || rd(pid, ped + 0x7c, cell, 4) || rd(pid, ped + 0x50, fwd, 8)) return 0;
 	p[0] = at[0] + cell[0] * 32.0f;
 	p[1] = at[1] + cell[1] * 32.0f;
@@ -228,18 +280,38 @@ static uint64_t find_world(int pid, float p[4])
 	return p[0] == 0.0f && p[1] == 0.0f ? 0 : (uint64_t)base;
 }
 
+/* The record belongs to the ped, or it is not the right one. */
+static uint64_t player_at(int pid, uint64_t at, uint64_t ped, uint32_t handle)
+{
+	uint64_t table = 0, pool = 0, owner = 0, items[2];
+	uint32_t stride = 0;
+	uint16_t slot = 0xffff;
+	if (rd(pid, at, &stride, 4) || !stride || stride > 0x1000 || rd(pid, at + 0xc, &table, 8) || rd(pid, at + 0x1c, &pool, 8) || !table || !pool) return 0;
+	if (rd(pid, table + ((handle & 0x1ffff) * (uint64_t)stride + 0x4a) * 2, &slot, 2) || slot == 0xffff || rd(pid, pool + 0x4a0, items, 16) || !items[0]) return 0;
+	const uint64_t player = items[0] + slot * items[1];
+	return rd(pid, player + 8, &owner, 8) || (owner & ~0xful) != ped ? 0 : player;
+}
 /* The player's record, found the way the game's own function at 0x1a37050 does, or 0 */
 static uint64_t find_player(int pid, uint64_t base)
 {
-	uint64_t ped = 0, table = 0, pool = 0, owner = 0, items[2];
-	uint32_t handle = 0, stride = 0;
-	uint16_t slot = 0xffff;
-	if (rd(pid, base + LOCAL_PED, &ped, 8) || !ped || rd(pid, ped + 0x9c, &handle, 4) || (handle & 0x3e0000) != 0x60000) return 0;
-	if (rd(pid, base + PLAYER_STRIDE, &stride, 4) || rd(pid, base + PLAYER_TABLE, &table, 8) || rd(pid, base + PLAYER_POOL, &pool, 8) || !table || !pool) return 0;
-	const uint32_t at = (handle & 0x1ffff) * stride + 0x4a;
-	if (rd(pid, table + at * 2ul, &slot, 2) || slot == 0xffff || rd(pid, pool + 0x4a0, items, 16) || !items[0]) return 0;
-	const uint64_t player = items[0] + slot * items[1];
-	return rd(pid, player + 8, &owner, 8) || (owner & ~0xful) != ped ? 0 : player;
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static int known_pid;
+	static uint32_t further;
+	static time_t asked;
+	const time_t now = time(NULL);
+	uint64_t ped = 0, player = 0;
+	uint32_t handle = 0;
+	if (rd(pid, base + AT(ped), &ped, 8) || !ped || rd(pid, ped + 0x9c, &handle, 4) || (handle & 0x3e0000) != 0x60000) return 0;
+	pthread_mutex_lock(&lock);
+	const uint32_t room = in_game->player_room;
+	if (pid == known_pid || !room) player = player_at(pid, base + AT(player) + (room ? further : 0), ped, handle);
+	else if (now - asked >= 3 || now < asked) {
+		asked = now;
+		for (uint32_t i = 0; i <= room && !player; i += 8)
+			if ((player = player_at(pid, base + AT(player) + i, ped, handle))) known_pid = pid, further = i, klog_printf("[leonida-web] player record found at +0x%x\n", i);
+	}
+	pthread_mutex_unlock(&lock);
+	return player;
 }
 
 /* One thing in the game's inventory. Its things are a tree: player > character > wallet > slot for cash > cash. */
@@ -280,7 +352,7 @@ static uint64_t find_top(int pid, uint64_t base)
 	uint8_t group[0x190];
 	uint64_t list = 0, set = 0, inv = 0, things = 0, table = 0;
 	uint32_t n = 0, id = 0, cap = 0;
-	if (rd(pid, base + CHARACTERS, &list, 8) || !list || rd(pid, list + 0x14, &n, 4) || n > 24) return 0;
+	if (rd(pid, base + AT(characters), &list, 8) || !list || rd(pid, list + 0x14, &n, 4) || n > 24) return 0;
 	for (uint32_t i = 0; i < n && !set; i++)
 		if (!rd(pid, list + 0x20 + i * 0x530ul + 8, &id, 4) && (id & 0xef000000) == 0xc0000000 && rd(pid, list + 0x20 + i * 0x530ul + 0x518, &set, 8)) return 0;
 	if (!set || rd(pid, set + 8, &inv, 8) || !inv || rd(pid, inv + 0x10, &things, 8) || !things) return 0;
@@ -306,7 +378,7 @@ static int64_t read_cash(int pid, uint64_t base)
 	uint64_t ped = 0, model = 0;
 	uint32_t who = 0;
 	struct item a, b;
-	if (rd(pid, base + LOCAL_PED, &ped, 8) || !ped || rd(pid, ped + 0x20, &model, 8) || !model || rd(pid, model + 0x21c, &who, 4)) return -1;
+	if (rd(pid, base + AT(ped), &ped, 8) || !ped || rd(pid, ped + 0x20, &model, 8) || !model || rd(pid, model + 0x21c, &who, 4)) return -1;
 	who = who == 0xae2449ef ? 0xd07c7f8d /* Jason: slotid_character_1 */ : who == 0xe472b687 ? 0xdea71bfa /* Lucia: slotid_character_0 */ : 0;
 	if (!who) return -1;
 	const time_t now = time(NULL);
@@ -326,7 +398,7 @@ static size_t put_hud(int pid, uint64_t base, char *b, size_t n)
 	uint32_t t[3];
 	int32_t stars = 0;
 	size_t k = 0;
-	if (!rd(pid, base + CLOCK, t, 12) && t[0] < 24 && t[1] < 60 && t[2] < 60) k += (size_t)snprintf(b + k, n - k, ",\"time\":[%u,%u]", t[0], t[1]);
+	if (!rd(pid, base + AT(clock), t, 12) && t[0] < 24 && t[1] < 60 && t[2] < 60) k += (size_t)snprintf(b + k, n - k, ",\"time\":[%u,%u]", t[0], t[1]);
 	const uint64_t player = find_player(pid, base);
 	if (player && !rd(pid, player + 0x5efc, &stars, 4) && stars >= 0 && stars <= 6) k += (size_t)snprintf(b + k, n - k, ",\"stars\":%d", stars);
 	static pthread_mutex_t cash_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -417,7 +489,7 @@ static int list_files(int pid, uint64_t base)
 	struct { uint64_t at; uint32_t stride, count; uint64_t skip[2], bits; } pool;
 	uint8_t used[0x1000 / 8];
 	int n = 0;
-	if (rd(pid, base + TEXT_POOL, &pool, sizeof pool) || !pool.at || !pool.bits || pool.stride < 8 || pool.stride > 0x100 ||
+	if (rd(pid, base + AT(text_pool), &pool, sizeof pool) || !pool.at || !pool.bits || pool.stride < 8 || pool.stride > 0x100 ||
 	    !pool.count || pool.count > 0x1000 || rd(pid, pool.bits, used, (pool.count + 7) / 8)) return 0;
 	for (uint32_t i = 0; i < pool.count && n < FILE_MAX; i++) {
 		uint64_t a = 0, b = 0;
@@ -533,15 +605,15 @@ static size_t read_live(char *out, size_t cap)
 	mark_set[0] = mark_set[1] = 0;
 	const int pid = find_game();
 	const uint64_t base = pid > 0 ? find_world(pid, p) : 0;
-	if (base && !rd(pid, base + TEXT_MANAGER, &manager, 8) && manager) {
+	if (base && in_game->text_manager && !rd(pid, base + AT(text_manager), &manager, 8) && manager) {
 		if (rd(pid, manager + TEXT_AT, text, sizeof text) || rd(pid, manager + TEXT_SHOWN, &shown, 1)) text[0] = 0;
 		text[sizeof text - 1] = 0;
 	}
 	n += (size_t)snprintf(out, cap, "{\"shown\":%d,\"text\":\"", shown == 1);
 	n += put_text(out + n, text);
 	n += (size_t)snprintf(out + n, cap - n, "\",\"marks\":[");
-	if (base && !rd(pid, base + BLIP_POOL, &pool, 8) && pool && !rd(pid, pool, &h, 16) && h.base && h.stride == BLIP_SIZE &&
-	    h.count && h.count <= BLIP_MAX && !rd(pid, base + BLIP_WAYPOINT, &way, 8) && !rd(pid, base + BLIP_OBJECTIVE, &obj, 4)) {
+	if (base && !rd(pid, base + AT(blip_pool), &pool, 8) && pool && !rd(pid, pool, &h, 16) && h.base && h.stride == BLIP_SIZE &&
+	    h.count && h.count <= BLIP_MAX && !rd(pid, base + AT(blip_waypoint), &way, 8) && !rd(pid, base + AT(blip_objective), &obj, 4)) {
 		const size_t total = (size_t)h.count * BLIP_SIZE;
 		for (size_t o = 0; o < total; o += 0x4000) {
 			const size_t k = total - o < 0x4000 ? total - o : 0x4000;
@@ -641,7 +713,6 @@ static const char *ol_teleport(float x, float y, float z, int *ok)
 	return why ? why : ol_send(b, ok);
 }
 
-static char *read_file(const char *path, size_t max, size_t *n);
 
 /* Ask the menu for one of its pages, or to use a row first: `what` is page, use or set, `rest` all that comes after the
  * id. Returns the JSON answer to free, or NULL with the reason. Call it with game_lock held. */

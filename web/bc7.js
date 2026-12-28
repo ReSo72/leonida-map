@@ -94,3 +94,25 @@ const bc7 = (() => {
     return out;
   };
 })();
+
+/* The older kind, with 8 bytes for each square of 4 x 4 pixels: two colours, and which mix of them each pixel has. */
+function bc1(blocks, width, height) {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const view = new DataView(blocks.buffer, blocks.byteOffset, blocks.byteLength);
+  const parts = (c) => {
+    const [r, g, b] = [c >> 11, (c >> 5) & 63, c & 31];
+    return [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2), 255];
+  };
+  for (let y = 0, at = 0; y < height; y += 4) {
+    for (let x = 0; x < width; x += 4, at += 8) {
+      const [first, second] = [view.getUint16(at, true), view.getUint16(at + 2, true)];
+      const [a, b] = [parts(first), parts(second)];
+      const mix = (p, q) => a.map((v, i) => Math.floor((v * p + b[i] * q) / (p + q)));
+      const colours = first > second ? [a, b, mix(2, 1), mix(1, 2)] : [a, b, mix(1, 1), [0, 0, 0, 0]];
+      const which = view.getUint32(at + 4, true);
+      for (let i = 0; i < 16; i++)
+        pixels.set(colours[(which >>> (2 * i)) & 3], ((y + (i >> 2)) * width + x + (i & 3)) * 4);
+    }
+  }
+  return pixels;
+}

@@ -17,7 +17,9 @@ const pictures = (() => {
     const canvas = document.createElement('canvas');
     canvas.width = size.getUint16(4, true);
     canvas.height = size.getUint16(6, true);
-    const pixels = bc7(bytes.subarray(8), canvas.width, canvas.height);
+    const blocks = bytes.subarray(8);
+    const decode = blocks.length < canvas.width * canvas.height ? bc1 : bc7;
+    const pixels = decode(blocks, canvas.width, canvas.height);
     canvas.getContext('2d').putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
     return URL.createObjectURL(blob);

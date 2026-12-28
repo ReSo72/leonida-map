@@ -835,11 +835,12 @@ static int save_notes(const char *b, size_t n)
 }
 
 /* A texture that the game has loaded, as "LPIC", width, height and its blocks from left to right. The game keeps them as the
- * graphics chip wants them: in squares, and in those along a curve. Only the kinds that its pictures have: BC7, one level,
- * in standard squares of 64 KB (the wide ones) or 4 KB (the small ones). */
+ * graphics chip wants them: in tiles, and in those along a curve. Only the kinds that its pictures have: BC7 or BC1 (half
+ * the size), one level, in standard tiles of 64 KB or 4 KB. */
 static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
 {
-	enum { UNIT = 16 };
+	/* which bit of x (0 to 7) or y (8 and up) each bit of a block's place in its tile is, from the lowest */
+	static const uint8_t wide[] = {8, 9, 0, 1, 10, 2, 11, 3, 12, 4, 13, 5}, half[] = {0, 8, 9, 1, 2, 10, 3, 11, 4};
 	uint8_t t[0x80], again[0x80];
 	uint32_t chip[4];
 	uint64_t data, chip_at;
@@ -850,15 +851,18 @@ static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
 	memcpy(&data, t + 0x18, 8), memcpy(&size, t + 0x38, 4), memcpy(&bytes, t + 0x54, 4), memcpy(&chip_at, t + 0x78, 8);
 	if (rd(pid, chip_at, chip, sizeof chip)) return NULL;
 	const uint32_t levels = chip[3] >> 16 & 15, order = chip[3] >> 20 & 31;
-	const uint32_t bits = order == 5 ? 4 : 6, side = 1u << bits, square = side * side;
-	const uint32_t w = (size[0] + 3u) / 4, h = (size[1] + 3u) / 4, across = (w + side - 1) / side, down = (h + side - 1) / side;
-	if (!w || !h || (t[0x3f] != 98 && t[0x3f] != 99) || levels || (order != 9 && order != 5) || bytes > PIC_MAX ||
-	    bytes != (uint64_t)across * down * square * UNIT) {
+	const int is_bc7 = t[0x3f] == 98 || t[0x3f] == 99, is_bc1 = t[0x3f] == 71 || t[0x3f] == 72;
+	const uint8_t *way = is_bc1 ? half : wide;
+	const uint32_t unit = is_bc1 ? 8 : 16, bits = is_bc1 ? 9 : order == 5 ? 8 : 12;
+	const uint32_t tw = 1u << (bits + 1) / 2, th = 1u << bits / 2, tile = 1u << bits;
+	const uint32_t w = (size[0] + 3u) / 4, h = (size[1] + 3u) / 4, across = (w + tw - 1) / tw, down = (h + th - 1) / th;
+	if (!w || !h || (!is_bc7 && !is_bc1) || levels || (order != 5 && (order != 9 || is_bc1)) || bytes > PIC_MAX ||
+	    bytes != (uint64_t)across * down * tile * unit) {
 		klog_printf("[leonida-web] picture of another kind: %ux%u, format %u, %u levels, order %u, %u bytes\n", size[0], size[1], t[0x3f], levels, order, bytes);
 		return *why = "This kind of picture is not supported.", NULL;
 	}
 	uint8_t *raw = malloc(bytes);
-	char *out = malloc(8 + (size_t)w * h * UNIT);
+	char *out = malloc(8 + (size_t)w * h * unit);
 	int ok = raw && out;
 	for (uint32_t o = 0; ok && o < bytes; o += 0x1000) ok = !rd(pid, data + o, raw + o, 0x1000);
 	/* still the same one, so the game did not put something else there meanwhile */
@@ -867,11 +871,11 @@ static char *read_picture(int pid, uint64_t at, size_t *n, const char **why)
 		memcpy(out, "LPIC", 4), memcpy(out + 4, size, 4);
 		for (uint32_t y = 0; y < h; y++)
 			for (uint32_t x = 0; x < w; x++) {
-				uint32_t i = (y & 3) | (x & 3) << 2; /* then the bits of y and x in turn */
-				for (uint32_t b = 2; b < bits; b++) i |= (y >> b & 1) << (2 * b) | (x >> b & 1) << (2 * b + 1);
-				memcpy(out + 8 + (size_t)(y * w + x) * UNIT, raw + ((size_t)(y / side * across + x / side) * square + i) * UNIT, UNIT);
+				uint32_t i = 0;
+				for (uint32_t b = 0; b < bits; b++) i |= ((way[b] & 8 ? y : x) >> (way[b] & 7) & 1) << b;
+				memcpy(out + 8 + (size_t)(y * w + x) * unit, raw + ((size_t)(y / th * across + x / tw) * tile + i) * unit, unit);
 			}
-		*n = 8 + (size_t)w * h * UNIT;
+		*n = 8 + (size_t)w * h * unit;
 	} else free(out), out = NULL;
 	free(raw);
 	return out;

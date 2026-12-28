@@ -61,6 +61,7 @@ To update, do the setup again and restart the PS5.
 |---|---|
 | The page does not open | Start the map in the payload manager again. Your phone has to be on the same network as the PS5. |
 | The menu does not load | Walk around in the game first, then try again. The log is in `/data/openleonida/loader.log`. |
+| The menu on the TV does not open | Press R3 and D-pad Right together. You can change the buttons on the page, in Trainer > Settings Menu. |
 | "Close the menu on the TV first" | Some lists, such as the vehicles to spawn, can only be open in one place at a time. |
 | The map is empty and blue | `tiles.bin` is not in `/data/leonida-web/`. Copy it there again. |
 

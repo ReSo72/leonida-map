@@ -17,21 +17,22 @@ A live GTA VI map and trainer for a jailbroken PS5, in your browser. Works well 
 - Police near you on the map, with quick buttons for the wanted level
 - Money, wanted stars and the time, as in the game
 
-Everything runs on the PS5. Nothing goes over the internet.
+Everything runs on the PS5. The page does not use the internet.
 
 ## What you need
 
-- A jailbroken PS5 with kstuff, an FTP server and the payload manager (pldmgr). Tested on firmware 14.40.
-- GTA VI `PPSA38500`, version 01.002.001
+- A jailbroken PS5 with kstuff, an FTP server and the payload manager (pldmgr). Versions up to 1.1.1 were tested on firmware 14.40, 1.2.0 not yet.
+- GTA VI `PPSA38500`, version 01.002.001 or 01.003.001. On 01.003.001 the text of missions is not shown yet.
+- [OpenLeonidaMenu](https://github.com/jamesst20/OpenLeonidaMenu) 0.6.0 or newer, the normal version
 
 ## Setup
 
-1. Download these three files from the [latest release](https://github.com/ReSo72/leonida-map/releases/latest):
+1. Download these two files from the [latest release](https://github.com/ReSo72/leonida-map/releases/latest):
    - [leonida-map.elf](https://github.com/ReSo72/leonida-map/releases/latest/download/leonida-map.elf): the map, runs on the PS5
-   - [openleonidamenu.elf](https://github.com/ReSo72/leonida-map/releases/latest/download/openleonidamenu.elf): the menu, for teleport and the trainer
    - [tiles.bin](https://github.com/ReSo72/leonida-map/releases/latest/download/tiles.bin): the map pictures (82 MB)
-2. Add the two `.elf` files in the payload manager. Keep their names.
-3. Copy `tiles.bin` to `/data/leonida-web/` on the PS5 with any FTP program. Make the folder if it is not there.
+2. Download the `.elf` file of the [newest OpenLeonidaMenu](https://github.com/jamesst20/OpenLeonidaMenu/releases/latest) and rename it to `openleonidamenu.elf`. It is for teleport and the trainer.
+3. Add the two `.elf` files in the payload manager, with exactly these names.
+4. Copy `tiles.bin` to `/data/leonida-web/` on the PS5 with any FTP program. Make the folder if it is not there.
 
 You only do this once. After that everything runs on the PS5.
 
@@ -44,7 +45,7 @@ Press **Code > Download ZIP** above, unpack it, and run this in that folder with
 python setup.py 192.168.1.50
 ```
 
-The script adds the map as `leonidaweb` in the payload manager.
+The script also downloads the newest OpenLeonidaMenu. It adds the map as `leonidaweb` in the payload manager.
 </details>
 
 ## Play
@@ -52,6 +53,9 @@ The script adds the map as `leonidaweb` in the payload manager.
 1. Start `leonida-map` in the payload manager (`leonidaweb` if you used the script).
 2. Start GTA VI and load your save.
 3. Open `http://<address of your PS5>:8113` on your phone or PC and press **Load the menu**.
+4. The first time, open the menu on the TV with R3 + D-pad Right and turn on **Settings Menu > Allow external apps**.
+
+While "Allow external apps" is on, everyone on your network can use the menu, without a PIN. Turn it off when you don't want that.
 
 To update, do the setup again and restart the PS5.
 
@@ -62,15 +66,16 @@ To update, do the setup again and restart the PS5.
 | The page does not open | Start the map in the payload manager again. Your phone has to be on the same network as the PS5. |
 | The menu does not load | Walk around in the game first, then try again. The log is in `/data/openleonida/loader.log`. |
 | The menu on the TV does not open | Press R3 and D-pad Right together. You can change the buttons on the page, in Trainer > Settings Menu. |
-| "Close the menu on the TV first" | Some lists, such as the vehicles to spawn, can only be open in one place at a time. |
+| "Allow external apps" is not there | Your menu is too old. Get the newest one, as in the setup, and restart the PS5. |
 | The map is empty and blue | `tiles.bin` is not in `/data/leonida-web/`. Copy it there again. |
 
 Use it in story mode, and keep a copy of your save.
 
 ## About the menu
 
-`ps5/openleonidamenu.elf` is OpenLeonidaMenu by James St-Pierre and contributors, with some additions that let this
-page use it. The normal version does not have them yet, so the page needs this one.
+The trainer and teleport use the [HTTP API](https://github.com/jamesst20/OpenLeonidaMenu/blob/main/base/docs/HTTP_API.md)
+of OpenLeonidaMenu, by James St-Pierre and contributors. Up to version 1.1.1 this page needed its own copy of the menu.
+You can replace that one with the normal version.
 
 ## Build it
 

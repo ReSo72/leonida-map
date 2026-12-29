@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Puts Leonida map on a jailbroken PS5: python setup.py <address of the PS5>
 
-Needs an FTP server and the payload manager (pldmgr) running on the PS5. Run it again to update.
+Needs an FTP server and the payload manager (pldmgr) running on the PS5. It gets the newest OpenLeonidaMenu from its own
+releases on GitHub. Run it again to update.
 """
 import ftplib
+import json
 import sys
 import urllib.error
 import urllib.request
@@ -14,7 +16,21 @@ FTP_PORTS = (2121, 1337)
 MANAGER_PORT = 8084
 SLOTS = '/data/pldmgr/payloads/local'
 MAP_FOLDER = '/data/leonida-web'
-PAYLOADS = {'leonidaweb': FILES / 'leonida-map.elf', 'openleonidamenu': FILES / 'openleonidamenu.elf'}
+MENU_RELEASE = 'https://api.github.com/repos/jamesst20/OpenLeonidaMenu/releases/latest'
+MENU = FILES / 'openleonidamenu.elf'
+PAYLOADS = {'leonidaweb': FILES / 'leonida-map.elf', 'openleonidamenu': MENU}
+
+
+def get_menu():
+    try:
+        with urllib.request.urlopen(MENU_RELEASE, timeout=30) as answer:
+            release = json.load(answer)
+        url = next(file['browser_download_url'] for file in release['assets'] if file['name'].endswith('.elf'))
+        with urllib.request.urlopen(url, timeout=60) as answer:
+            MENU.write_bytes(answer.read())
+    except (OSError, StopIteration) as error:
+        sys.exit(f'Could not download OpenLeonidaMenu from GitHub: {error!r}')
+    print(f'OpenLeonidaMenu {release["tag_name"]}: downloaded')
 
 
 def connect(address):
@@ -79,6 +95,7 @@ def main():
         sys.exit(__doc__)
     address = sys.argv[1]
     ftp = connect(address)
+    get_menu()
     if not exists(ftp, MAP_FOLDER):
         ftp.mkd(MAP_FOLDER)
     tiles = FILES / 'tiles.bin'
@@ -90,6 +107,7 @@ def main():
         add_payload(ftp, address, slot, file)
     ftp.quit()
     print(f'\nDone. Start "leonidaweb" in the payload manager, start GTA VI, then open http://{address}:8113\n'
+          'The first time, turn on Settings Menu > Allow external apps in the menu on the TV (R3 + D-pad Right).\n'
           'If it was running before the update, restart the PS5 first.')
 
 

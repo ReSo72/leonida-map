@@ -7,7 +7,7 @@ Choose **English**, **Русский**, or **Українська** under the ti
 ## Implementation
 
 - [web/index.html](../../web/index.html) defines the language picker, original strings and accessible labels. [web/i18n.js](../../web/i18n.js) selects the language, formats counts and distances, resolves ambiguous terms and builds multilingual search text. The language codes are `ru`, `uk` and `en`.
-- [web/i18n_ru.json](../../web/i18n_ru.json) and [web/i18n_uk.json](../../web/i18n_uk.json) each contain 2,652 base entries, 18 unit entries and eight context groups. [tools/build_page.py](../../tools/build_page.py) verifies paired keys and embeds the tables. English uses the original strings.
+- [web/i18n_ru.json](../../web/i18n_ru.json) and [web/i18n_uk.json](../../web/i18n_uk.json) each contain 2,660 base entries, 18 unit entries and eight context groups. [tools/build_page.py](../../tools/build_page.py) verifies paired keys and embeds the tables. English uses the original strings.
 - [web/map.js](../../web/map.js) preserves user pin names, reuses row elements by item identity and caches SVG templates. The initial list contains up to 200 items. Each expansion appends up to 200 and focuses the first new row. [web/style.css](../../web/style.css) lets the browser defer layout for off-screen catalogue rows and places layers and map controls in the same grid.
 - [web/trainer.js](../../web/trainer.js) uses original menu values for actions, translated labels for display and all three languages for search. Unknown dynamic labels and proper names can remain in the source language.
 

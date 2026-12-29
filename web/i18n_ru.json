@@ -2651,7 +2651,15 @@
     "The menu refused.": "Меню отклонило запрос.",
     "Unknown row.": "Неизвестный пункт.",
     "Unknown page.": "Неизвестная страница.",
-    "Allow external apps": "Разрешить внешние приложения"
+    "Allow external apps": "Разрешить внешние приложения",
+    "Body fat rating": "Уровень жира в теле",
+    "Muscle rating": "Уровень мышц",
+    "Max Enhanced": "Максимум (усиленный)",
+    "The player cannot be moved now.": "Сейчас игрока нельзя переместить.",
+    "The player is not in the game now.": "Игрок сейчас не в игре.",
+    "The player is typing on the TV.": "Игрок вводит текст на ТВ.",
+    "This row is not there any more.": "Этого пункта больше нет.",
+    "This row is not in the list.": "Этого пункта нет в списке."
   },
   "units": {
     " m": " м",

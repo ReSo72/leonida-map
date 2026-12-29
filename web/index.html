@@ -1,4 +1,4 @@
-<!doctype html><!--leonida-page /*VER*/0-->
+<!doctype html><!--leonida-page /*VER*/0--><!--leonida-progress 2 /*CATALOGUE*/-->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -54,9 +54,16 @@
       <header>
         <div>
           <h1>
-            <svg viewBox="0 0 24 24"><path d="M12 2.500 20 21l-8-4.200L4 21Z" /></svg>Leonida map
+            <svg viewBox="0 0 24 24"><path d="M12 2.500 20 21l-8-4.200L4 21Z" /></svg><span data-i18n="Leonida map">Leonida map</span>
           </h1>
-          <p class="by">by <a href="https://github.com/ReSo72" target="_blank" rel="noreferrer">ReSo72</a></p>
+          <p class="by">
+            <span><span data-i18n="by">by</span> <a href="https://github.com/ReSo72" target="_blank" rel="noreferrer">ReSo72</a></span>
+            <select id="lang" data-i18n-aria="Language" aria-label="Language">
+              <option value="ru">Русский</option>
+              <option value="uk">Українська</option>
+              <option value="en">English</option>
+            </select>
+          </p>
           <p id="st" role="status"></p>
         </div>
         <div id="hud" hidden>
@@ -88,79 +95,79 @@
           ><b id="cash"></b><span id="time"></span>
         </div>
       </header>
-      <div class="seg" id="mode" role="group" aria-label="Map or trainer">
+      <div class="seg" id="mode" role="group" data-i18n-aria="Map or trainer" aria-label="Map or trainer">
         <button data-m="map">
-          <svg><use href="#i-way" /></svg>Map</button
+          <svg><use href="#i-way" /></svg><span data-i18n="Map">Map</span></button
         ><button data-m="trainer">
-          <svg><use href="#i-filt" /></svg>Trainer
+          <svg><use href="#i-filt" /></svg><span data-i18n="Trainer">Trainer</span>
         </button>
       </div>
       <section id="setup" hidden>
         <ol id="steps"></ol>
         <p id="help"></p>
-        <button class="main" id="load" hidden>Load the menu</button>
+        <button class="main" id="load" data-i18n="Load the menu" hidden>Load the menu</button>
       </section>
       <p id="obj" aria-live="polite" hidden></p>
-      <div class="quick" id="quick" role="group" aria-label="Teleport" hidden>
+      <div class="quick" id="quick" role="group" data-i18n-aria="Teleport" aria-label="Teleport" hidden>
         <button data-a="11">
-          <svg><use href="#i-way" /></svg>To waypoint</button
+          <svg><use href="#i-way" /></svg><span data-i18n="To waypoint">To waypoint</span></button
         ><button data-a="12">
-          <svg><use href="#i-obj" /></svg>To objective
+          <svg><use href="#i-obj" /></svg><span data-i18n="To objective">To objective</span>
         </button>
         <button data-a="6">
-          <svg><use href="#i-save" /></svg>Save position</button
+          <svg><use href="#i-save" /></svg><span data-i18n="Save position">Save position</span></button
         ><button data-a="7">
-          <svg><use href="#i-back" /></svg>Return to saved
+          <svg><use href="#i-back" /></svg><span data-i18n="Return to saved">Return to saved</span>
         </button>
       </div>
       <section id="opts" hidden>
         <button id="optb" aria-expanded="false" aria-controls="optl"></button>
-        <div class="quick" id="optl" role="group" aria-label="Police and map options" hidden></div>
+        <div class="quick" id="optl" role="group" data-i18n-aria="Police and map options" aria-label="Police and map options" hidden></div>
       </section>
-      <div class="tabs" id="tabs" role="group" aria-label="What to show">
-        <button data-t="live">Missions <small id="lc"></small></button><button data-t="places">Places</button
-        ><button data-t="secrets">Secrets</button><button data-t="prog">Progress</button
-        ><button data-t="saved" aria-label="Starred" title="Starred">
+      <div class="tabs" id="tabs" role="group" data-i18n-aria="What to show" aria-label="What to show">
+        <button data-t="live"><span data-i18n="Missions">Missions</span><small id="lc"></small></button><button data-t="places" data-i18n="Places">Places</button
+        ><button data-t="secrets" data-i18n="Secrets">Secrets</button><button data-t="prog" data-i18n="Progress">Progress</button
+        ><button data-t="saved" data-i18n-title="Starred" aria-label="Starred" title="Starred">
           <svg><use href="#i-star" /></svg><small id="sc"></small>
         </button>
       </div>
       <div class="find">
-        <input id="q" type="search" placeholder="Search" aria-label="Search by name or category" /><button
+        <input id="q" type="search" placeholder="Search" data-i18n-ph="Search" data-i18n-aria="Search by name or category" aria-label="Search by name or category" /><button
           id="ft"
           aria-expanded="false"
           aria-controls="filt"
         >
-          <svg><use href="#i-filt" /></svg>Filter<b id="fc" hidden></b>
+          <svg><use href="#i-filt" /></svg><span data-i18n="Filter">Filter</span><b id="fc" hidden></b>
         </button>
       </div>
-      <div class="seg" id="who" role="group" aria-label="Whose missions">
-        <button data-w="0">Both</button><button data-w="1">Jason</button><button data-w="2">Lucia</button>
+      <div class="seg" id="who" role="group" data-i18n-aria="Whose missions" aria-label="Whose missions">
+        <button data-w="0" data-i18n="Both">Both</button><button data-w="1" data-i18n="Jason">Jason</button><button data-w="2" data-i18n="Lucia">Lucia</button>
       </div>
-      <div class="chips" id="quickn" role="group" aria-label="Show the nearest"><span>Nearest</span></div>
+      <div class="chips" id="quickn" role="group" data-i18n-aria="Show the nearest" aria-label="Show the nearest"><span data-i18n="Nearest">Nearest</span></div>
       <div id="info">
         <p id="n" aria-live="polite"></p>
-        <button id="clr" hidden>Clear filters</button>
+        <button id="clr" data-i18n="Clear filters" hidden>Clear filters</button>
       </div>
-      <section id="filt" aria-label="Filters" hidden>
+      <section id="filt" data-i18n-aria="Filters" aria-label="Filters" hidden>
         <div class="top">
           <label class="row"
-            ><span>Sort by</span
+            ><span data-i18n="Sort by">Sort by</span
             ><select id="sort">
-              <option value="near">Nearest</option>
-              <option value="name">Name</option>
-              <option value="cat">Category</option>
+              <option value="near" data-i18n="Nearest">Nearest</option>
+              <option value="name" data-i18n="Name">Name</option>
+              <option value="cat" data-i18n="Category">Category</option>
             </select></label
           >
-          <label class="row"><span>Hide the ones I found</span><input type="checkbox" id="hide" /></label>
+          <label class="row"><span data-i18n="Hide the ones I found">Hide the ones I found</span><input type="checkbox" id="hide" /></label>
         </div>
-        <div id="cats" role="group" aria-label="Categories"></div>
-        <div class="end"><button id="none">Clear</button><button class="main" id="show"></button></div>
+        <div id="cats" role="group" data-i18n-aria="Categories" data-i18n-ctx="filter" aria-label="Categories"></div>
+        <div class="end"><button id="none" data-i18n="Clear" data-i18n-ctx="filter">Clear</button><button class="main" id="show"></button></div>
       </section>
       <ul id="list"></ul>
-      <section id="trainer" aria-label="Trainer">
-        <input id="tq" type="search" placeholder="Search the menu" aria-label="Search the menu" />
+      <section id="trainer" data-i18n-aria="Trainer" aria-label="Trainer">
+        <input id="tq" type="search" placeholder="Search the menu" data-i18n-ph="Search the menu" aria-label="Search the menu" />
         <div id="tbar">
-          <button id="tback" aria-label="Back">
+          <button id="tback" data-i18n-title="Back" aria-label="Back">
             <svg><use href="#i-prev" /></svg>
           </button>
           <h2 id="ttitle"></h2>
@@ -170,7 +177,7 @@
         <div id="mback" hidden><button></button></div>
         <div id="stage" hidden>
           <div class="picture"></div>
-          <div><b id="stagen" role="status"></b><button class="main" id="stageu">Use</button></div>
+          <div><b id="stagen" role="status"></b><button class="main" id="stageu" data-i18n="Use">Use</button></div>
         </div>
         <ul id="rows"></ul>
         <p id="tmsg" role="status" hidden></p>
@@ -181,41 +188,45 @@
         id="map"
         tabindex="0"
         role="application"
+        data-i18n-aria="Map of Leonida. Arrow keys move, plus and minus zoom, Enter picks the centre."
         aria-label="Map of Leonida. Arrow keys move, plus and minus zoom, Enter picks the centre."
       ></canvas>
-      <div class="ctl">
-        <button id="me" aria-pressed="false">
-          <svg><use href="#i-me" /></svg><span>Follow me</span></button
-        ><button id="zi" aria-label="Zoom in">
-          <svg><use href="#i-in" /></svg></button
-        ><button id="zo" aria-label="Zoom out">
-          <svg><use href="#i-out" /></svg>
-        </button>
+      <div class="mapbar">
+        <div class="chips" id="lay" role="group" data-i18n-aria="Show on the map" aria-label="Show on the map" hidden></div>
+        <div class="ctl">
+          <button id="me" aria-pressed="false">
+            <svg><use href="#i-me" /></svg><span data-i18n="Follow me">Follow me</span></button
+          ><button id="zi" data-i18n-title="Zoom in" aria-label="Zoom in">
+            <svg><use href="#i-in" /></svg></button
+          ><button id="zo" data-i18n-title="Zoom out" aria-label="Zoom out">
+            <svg><use href="#i-out" /></svg>
+          </button>
+        </div>
       </div>
-      <div class="chips" id="lay" role="group" aria-label="Show on the map" hidden></div>
-      <p id="tl" hidden><span class="spin"></span><span>Loading map</span></p>
+      <p id="tl" hidden><span class="spin"></span><span data-i18n="Loading map">Loading map</span></p>
       <div class="foot">
         <p id="msg" role="status" hidden></p>
         <div id="sel" hidden>
           <span id="si"></span>
           <div>
-            <b id="sn"></b><input id="pn" maxlength="40" aria-label="Name of this pin" hidden /><span
+            <b id="sn"></b><input id="pn" maxlength="40" data-i18n-ph="Name of this pin" aria-label="Name of this pin" hidden /><span
               id="sd"
             ></span>
           </div>
           <p id="sa" tabindex="-1"></p>
-          <button class="s" id="star" aria-label="Star" title="Star">
+          <button class="s" id="star" data-i18n-title="Star" aria-label="Star" title="Star">
             <svg><use href="#i-star" /></svg></button
-          ><button class="f" id="got" aria-label="Found" title="Found">
+          ><button class="f" id="got" data-i18n-title="Found" aria-label="Found" title="Found">
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="9" />
               <path class="tick" d="m8 12.300 2.700 2.700L16 9.500" />
             </svg></button
-          ><button class="main" id="go">Teleport</button>
+          ><button class="main" id="go" data-i18n="Teleport">Teleport</button>
         </div>
       </div>
       <p class="credit">
-        Map: <a href="https://map.gtadb.org" target="_blank" rel="noreferrer">gtadb.org</a> and contributors,
+        <span data-i18n="Map">Map</span>: <a href="https://map.gtadb.org" target="_blank" rel="noreferrer">gtadb.org</a>
+        <span data-i18n="and contributors">and contributors</span>,
         <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
       </p>
     </main>

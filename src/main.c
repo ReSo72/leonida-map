@@ -32,8 +32,12 @@
 #include <ps5/klog.h>
 #include <ps5/mdbg.h>
 
+#include "http_io.h"
 #include "menu_api.h"
 #include "offsets.h"
+#include "page_check.h"
+#include "progress.h"
+#include "progress_api.h"
 #include "spots.h"
 
 #define PORT 8113
@@ -77,23 +81,17 @@ static const struct places *_Atomic in_game = versions; /* set by find_world() *
 #define NAME_LEN 96
 #define NAMES 1024
 #define TEXT_LEN 1024
-#define MARKS "/data/leonida-web/marks.bin" /* a digit for each place, then each secret: 1 starred, 2 found */
 #define PICS "/data/leonida-web/pics" /* where older versions kept pictures of the game */
 #define ASK_MAX 1024 /* a request for the menu, as JSON */
-#define NOTES "/data/leonida-web/notes.json" /* pins and missions seen, written by the page */
-#define NOTES_MAX 32768
 #define PAGE "/data/leonida-web/page.html" /* a newer page than the built-in one, so a new look needs no restart */
 #define PAGE_MAX 2000000
-#define MARK_N (1550 + 566)
 #define MAX_CONN 24
 #define TILE_MAX 400000u
 
 extern const char page_start[], page_end[], font_start[], font_end[];
 static pthread_mutex_t game_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int conns;
-static int tiles_fd = -1, marks_fd = -1;
-static pthread_mutex_t marks_lock = PTHREAD_MUTEX_INITIALIZER;
-static char marks[MARK_N];
+static int tiles_fd = -1;
 static uint32_t level[LEVELS][5]; /* y0, y1, x0, x1, first slot */
 
 /* The SDK sends all kernel access through one pipe without a lock: two threads at once hang it, or worse.
@@ -668,8 +666,6 @@ static size_t read_live(char *out, size_t cap)
 	return n;
 }
 
-static void send_all(int fd, const char *p, size_t n);
-
 /* z below -9000 is for the ground */
 static const char *ol_teleport(float x, float y, float z, int *ok)
 {
@@ -697,7 +693,7 @@ static const char *ol_request(int action, int place, const float *row, const flo
 	if (action == 7) return has_saved ? ol_teleport(saved[0], saved[1], saved[2], ok) : "No position saved yet.";
 	if (row) return ol_teleport(row[0], row[1], row[2], ok);
 	if (action == 13 || action == 14) {
-		const float *s = spots[place + (action == 14 ? 1550 : 0)];
+		const float *s = spots[place + (action == 14 ? PLACE_COUNT : 0)];
 		return ol_teleport(s[0], s[1], s[2], ok);
 	}
 	const size_t cap = LIVE_MAX * (80 + NAME_LEN) + 4096;
@@ -714,29 +710,6 @@ static const char *ol_request(int action, int place, const float *row, const flo
 	return has ? ol_teleport(at[0], at[1], -100000.0f, ok) : way ? "Set a waypoint in the game first." : "There is no objective on the map now.";
 }
 
-static void send_all(int fd, const char *p, size_t n)
-{
-	while (n) {
-		ssize_t k = send(fd, p, n, 0);
-		if (k <= 0) return;
-		p += k, n -= (size_t)k;
-	}
-}
-
-static void reply_as(int fd, const char *code, const char *type, const char *cache, const char *body, size_t n)
-{
-	char h[320];
-	int k = snprintf(h, sizeof h, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: %s\r\n"
-	                 "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n", code, type, n, cache);
-	send_all(fd, h, (size_t)k);
-	send_all(fd, body, n);
-}
-
-static void reply(int fd, const char *code, const char *type, const char *body, size_t n)
-{
-	reply_as(fd, code, type, "no-store", body, n);
-}
-
 static int open_tiles(void)
 {
 	char m[8];
@@ -744,22 +717,6 @@ static int open_tiles(void)
 	if (fd >= 0 && pread(fd, m, 8, 0) == 8 && !memcmp(m, "LMAP1", 5) && pread(fd, level, sizeof level, 8) == (ssize_t)sizeof level) return fd;
 	if (fd >= 0) close(fd);
 	return -1;
-}
-
-static void open_marks(void)
-{
-	memset(marks, '0', sizeof marks);
-	mkdir("/data/leonida-web", 0777);
-	marks_fd = open(MARKS, O_RDWR | O_CREAT, 0666);
-	if (marks_fd < 0) return;
-	char old[MARK_N];
-	if (pread(marks_fd, old, sizeof old, 0) == (ssize_t)sizeof old) {
-		for (int i = 0; i < MARK_N; i++)
-			if (old[i] >= '0' && old[i] <= '3') marks[i] = old[i];
-	} else if (pwrite(marks_fd, marks, sizeof marks, 0) != (ssize_t)sizeof marks) {
-		close(marks_fd);
-		marks_fd = -1;
-	}
 }
 
 static void send_tile(int fd, unsigned z, unsigned y, unsigned x)
@@ -816,40 +773,15 @@ static char *read_file(const char *path, size_t max, size_t *n)
 	close(f);
 	return b;
 }
-static const char *find(const char *b, size_t n, const char *t, size_t k)
-{
-	for (size_t i = 0; i + k <= n; i++)
-		if (!memcmp(b + i, t, k)) return b + i;
-	return NULL;
-}
-static long page_version(const char *p, size_t n)
-{
-	static const char tag[] = "<!--leonida-page ";
-	const char *at = find(p, n < 200 ? n : 200, tag, sizeof tag - 1);
-	long v = 0;
-	if (at) for (at += sizeof tag - 1; at < p + n && isdigit((unsigned char)*at) && v < 100000000000l; at++) v = v * 10 + *at - '0';
-	return v;
-}
 static void send_page(int fd)
 {
 	size_t n = 0;
 	const size_t own = (size_t)(page_end - page_start);
 	char *b = read_file(PAGE, PAGE_MAX, &n);
 	/* only a complete and newer page: an old file must not hide an update of this program */
-	const int use = b && page_version(b, n) > page_version(page_start, own) && n > 20 && find(b + n - 20, 20, "</html>", 7);
+	const int use = b && page_version(b, n) > page_version(page_start, own);
 	reply(fd, "200 OK", "text/html; charset=utf-8", use ? b : page_start, use ? n : own);
 	free(b);
-}
-static int save_notes(const char *b, size_t n)
-{
-	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-	pthread_mutex_lock(&lock);
-	const int f = open(NOTES ".new", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-	int ok = f >= 0 && write(f, b, n) == (ssize_t)n;
-	if (f >= 0 && close(f)) ok = 0;
-	ok = ok && !rename(NOTES ".new", NOTES);
-	pthread_mutex_unlock(&lock);
-	return ok;
 }
 
 /* Older versions kept the pictures of the game here. The menu sends them now. */
@@ -865,33 +797,6 @@ static void forget_pictures(void)
 		}
 	closedir(d);
 	rmdir(PICS);
-}
-
-static void answer(int fd, const char *code, int ok, const char *msg)
-{
-	char b[256];
-	int n = snprintf(b, sizeof b, "{\"ok\":%s,\"msg\":\"%s\"}", ok ? "true" : "false", msg);
-	reply(fd, code, "application/json", b, (size_t)n);
-}
-
-/* The JSON object that came with a request, to free, or NULL. `n` bytes of the request are in q already. */
-static char *read_body(int fd, const char *q, size_t n, size_t max, size_t *size)
-{
-	const char *len = strcasestr(q, "\r\nContent-Length:"), *body = strstr(q, "\r\n\r\n") + 4;
-	const long want = len && len < body ? strtol(len + 17, NULL, 10) : 0;
-	size_t have = n - (size_t)(body - q);
-	char *b;
-	if (want < 2 || (size_t)want > max || have > (size_t)want || !(b = malloc((size_t)want + 1))) return NULL;
-	memcpy(b, body, have);
-	while (have < (size_t)want) {
-		const ssize_t k = recv(fd, b + have, (size_t)want - have, 0);
-		if (k <= 0) break;
-		have += (size_t)k;
-	}
-	b[have] = 0;
-	if (have != (size_t)want || b[0] != '{' || b[want - 1] != '}') return free(b), NULL;
-	*size = have;
-	return b;
 }
 
 /* Hands a request to OpenLeonidaMenu and its answer back as it is. */
@@ -923,21 +828,10 @@ static void pass_on(int fd, const char *method, const char *target, const char *
 
 static void serve(int fd)
 {
-	char q[4096];
-	size_t n = 0;
-	while (n < sizeof q - 1) {
-		ssize_t k = recv(fd, q + n, sizeof q - 1 - n, 0);
-		if (k <= 0) return;
-		n += (size_t)k, q[n] = 0;
-		if (strstr(q, "\r\n\r\n")) break;
-	}
-	if (!strstr(q, "\r\n\r\n")) return;
-	/* reached by its address only: a web site's name pointed at the console is refused */
-	const char *host = strcasestr(q, "\r\nHost:");
-	if (!host) return answer(fd, "400 Bad Request", 0, "No host.");
-	for (host += 7; *host == ' '; host++) {}
-	for (; *host && *host != '\r'; host++)
-		if (!isdigit((unsigned char)*host) && *host != '.' && *host != ':') return answer(fd, "403 Forbidden", 0, "Use the PS5's IP address.");
+	struct http_head head;
+	if (!http_read_head(fd, &head) || !http_accept_request(fd, &head)) return;
+	const char *q = head.text;
+	if (progress_request(fd, &head)) return;
 
 	int pid, ok = 0, has_pos = 0;
 	unsigned z, y, x;
@@ -1001,48 +895,18 @@ static void serve(int fd)
 		snprintf(target, sizeof target, "/v1/picture?name=0x%lx", picture);
 		return pass_on(fd, "GET", target, NULL);
 	}
-	if (!strncmp(q, "GET /marks ", 11)) {
-		char b[MARK_N];
-		pthread_mutex_lock(&marks_lock);
-		memcpy(b, marks, sizeof b);
-		pthread_mutex_unlock(&marks_lock);
-		return reply(fd, "200 OK", "text/plain", b, sizeof b);
-	}
-	if (!strncmp(q, "GET /notes ", 11)) {
-		size_t k = 0;
-		char *b = read_file(NOTES, NOTES_MAX, &k);
-		reply(fd, "200 OK", "application/json", b ? b : "{}", b ? k : 2);
-		free(b);
-		return;
-	}
 	if (strncmp(q, "POST /", 6)) return answer(fd, "404 Not Found", 0, "Not found.");
-	if (!strcasestr(q, "\r\nX-Leonida: 1\r\n")) return answer(fd, "403 Forbidden", 0, "Refused.");
 
-	if (!strncmp(q, "POST /notes ", 12)) {
-		size_t k = 0;
-		char *b = read_body(fd, q, n, NOTES_MAX, &k);
-		if (!b) return answer(fd, "400 Bad Request", 0, "Could not read the notes.");
-		ok = save_notes(b, k);
-		free(b);
-		return answer(fd, "200 OK", ok, ok ? "Saved." : "Could not save.");
-	}
 	if (!strncmp(q, "POST /set ", 10) || !strncmp(q, "POST /press ", 12)) {
 		size_t k = 0;
-		char *b = read_body(fd, q, n, ASK_MAX, &k);
-		if (!b) return answer(fd, "400 Bad Request", 0, "Unknown row.");
+		char *b = http_body(fd, &head, ASK_MAX, &k);
+		if (!b || k < 2 || b[0] != '{' || b[k - 1] != '}') {
+			free(b);
+			return answer(fd, "400 Bad Request", 0, "Unknown row.");
+		}
 		pass_on(fd, "POST", q[6] == 's' ? "/v1/set" : "/v1/press", b);
 		free(b);
 		return;
-	}
-	int at, value;
-	if (sscanf(q, "POST /mark?n=%d&v=%d ", &at, &value) == 2) {
-		if (at < 0 || at >= MARK_N || value < 0 || value > 3) return answer(fd, "400 Bad Request", 0, "Unknown place.");
-		const char c = (char)('0' + value);
-		pthread_mutex_lock(&marks_lock);
-		ok = marks_fd >= 0 && pwrite(marks_fd, &c, 1, at) == 1;
-		if (ok) marks[at] = c;
-		pthread_mutex_unlock(&marks_lock);
-		return answer(fd, "200 OK", ok, ok ? "Saved." : "Could not save.");
 	}
 	if (!strncmp(q, "POST /menu ", 11)) {
 		pthread_mutex_lock(&game_lock);
@@ -1059,7 +923,7 @@ static void serve(int fd)
 	if (sscanf(q, "POST /act?n=%d ", &action) == 1) {
 		if (action != 6 && action != 7 && action != 11 && action != 12) return answer(fd, "400 Bad Request", 0, "Unknown action.");
 	} else if (sscanf(q, "POST /tp?k=%d&i=%d ", &action, &place) == 2) {
-		if (!((action == 13 && place >= 0 && place < 1550) || (action == 14 && place >= 0 && place < 566)))
+		if (!((action == 13 && place >= 0 && place < PLACE_COUNT) || (action == 14 && place >= 0 && place < SECRET_COUNT)))
 			return answer(fd, "400 Bad Request", 0, "Unknown place.");
 	} else if (sscanf(q, "POST /go?x=%f&y=%f ", &row[0], &row[1]) == 2) {
 		if (!isfinite(row[0]) || !isfinite(row[1]) || fabsf(row[0]) > 12000.0f || fabsf(row[1]) > 12000.0f)
@@ -1072,9 +936,12 @@ static void serve(int fd)
 	pthread_mutex_lock(&game_lock);
 	const uint64_t image = find_menu(&pid, &need, p, &has_pos);
 	const char *msg = image == OL_MENU ? ol_request(action, place, use, p, &ok) : image ? request(pid, image, action, place, use, &ok) : "The game or its menu is not ready.";
+	/* Some menu replies use a shared buffer. Keep our own copy before unlocking. */
+	char result[256];
+	snprintf(result, sizeof result, "%s", msg);
 	pthread_mutex_unlock(&game_lock);
-	klog_printf("[leonida-map] action %d place %d: %s\n", action, place, msg);
-	answer(fd, "200 OK", ok, msg);
+	klog_printf("[leonida-map] action %d place %d: %s\n", action, place, result);
+	answer(fd, "200 OK", ok, result);
 }
 
 static void *client(void *arg)
@@ -1099,7 +966,7 @@ int main(void)
 		return 1;
 	}
 	tiles_fd = open_tiles();
-	open_marks();
+	if (!progress_open()) klog_printf("[leonida-map] could not open progress, marks disabled\n");
 	forget_pictures();
 	klog_printf("[leonida-map] ready on port %d, map pictures %s\n", PORT, tiles_fd >= 0 ? "found" : "missing");
 	for (;;) {

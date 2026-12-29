@@ -3,7 +3,9 @@
 const trainer = (() => {
   const REFRESH = 2000;
   const path = []; /* the names of the rows that lead to the page that is shown */
-  const known = new Map(); /* pages that were seen, by their path */
+  const client = createMenuQueue();
+  const { known, load, pathText, hasPendingRow } = client;
+  let navSeq = 0;
   let page = null;
   let shownKey = '';
   let shown = []; /* the entries of the list */
@@ -14,42 +16,11 @@ const trainer = (() => {
   let isSearching = false;
 
   const isOpen = () => document.body.classList.contains('trainer');
-  const pathText = (steps) => steps.join('/');
   const words = () => $('tq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const isMissing = (row) => row.available === false; /* in this version of the game */
 
-  /* The PS5 does one thing at a time. What the player asks for goes before the search. */
-  const queue = [];
-  let isAsking = false;
-  function ask(url, options = {}, isUrgent = true) {
-    return new Promise((resolve) => {
-      queue[isUrgent ? 'unshift' : 'push']({ url, options, resolve });
-      askNext();
-    });
-  }
-  async function askNext() {
-    if (isAsking || !queue.length) return;
-    isAsking = true;
-    const { url, options, resolve } = queue.shift();
-    let answer;
-    try {
-      const response = await fetch(url, { ...options, signal: AbortSignal.timeout(8000) });
-      answer = await response.json();
-    } catch {
-      answer = { ok: false, message: 'The PS5 did not answer.' };
-    }
-    isAsking = false;
-    resolve(answer);
-    askNext();
-  }
-
-  async function load(steps, isUrgent) {
-    const answer = await ask(`/menu?p=${pathText(steps)}`, {}, isUrgent);
-    if (answer.rows) known.set(pathText(steps), { steps, ...answer });
-    return answer;
-  }
-
-  function tell(text) {
-    $('tmsg').textContent = text;
+  function tell(text, ctx) {
+    $('tmsg').textContent = i18n.trMsg(text, ctx);
     $('tmsg').hidden = false;
     clearTimeout(messageTimer);
     messageTimer = setTimeout(() => ($('tmsg').hidden = true), 4000);
@@ -57,21 +28,23 @@ const trainer = (() => {
 
   /* Gives a row a value, or presses it when there is none. Other rows may change with it, so the page is read again. */
   async function change(steps, row, value) {
-    const body = JSON.stringify({ path: pathText(steps), row: row.id, value });
-    const answer = await ask(value === undefined ? '/press' : '/set', {
-      method: 'POST',
-      headers: { 'X-Leonida': '1' },
-      body,
-    });
-    if (answer.message) tell(plain(answer.message));
-    else if (value === undefined) tell(`Done: ${plain(row.label)}`);
-    const now = await load(steps, true);
-    if (now.rows && pathText(steps) === pathText(path)) page = now;
-    render(!answer.ok);
+    const pKey = pathText(steps);
+    const answer = await client.change(steps, row, value);
+    if (answer.cancelled) return answer;
+    const current = known.get(pKey)?.rows.find((r) => r.id === row.id) || row;
+    const title = known.get(pKey)?.title || '';
+    if (answer.message) tell(plain(answer.message), { title, kind: current.kind });
+    else if (value === undefined && answer.ok) tell(`Done: ${plain(current.label)}`, { title, kind: current.kind });
+    if (answer.page?.rows && pKey === pathText(path)) {
+      page = answer.page;
+      refreshedAt = Date.now();
+    }
+    render(!answer.ok && !hasPendingRow(steps, row.id));
     return answer;
   }
 
   async function open(steps) {
+    const myNav = ++navSeq;
     path.splice(0, path.length, ...steps);
     picked = 0;
     page = known.get(pathText(path)) || null;
@@ -79,10 +52,11 @@ const trainer = (() => {
     $('tq').value = '';
     $('tmsg').hidden = true;
     $('tspin').hidden = false;
+    pictures.reset();
     render(true);
     $('rows').scrollTop = 0;
     const answer = await load([...path], true);
-    if (pathText(steps) !== pathText(path)) return;
+    if (answer.cancelled || myNav !== navSeq || pathText(steps) !== pathText(path)) return;
     $('tspin').hidden = true;
     problem = answer.message || '';
     page = answer.rows ? answer : null;
@@ -99,6 +73,10 @@ const trainer = (() => {
     while (next.length && need === '' && words().length) {
       const steps = next.shift();
       const found = known.get(pathText(steps)) || (await load(steps, false));
+      if (found.cancelled) {
+        next.unshift(steps);
+        break;
+      }
       if (!found.rows || titles.has(found.title)) continue;
       titles.add(found.title);
       for (const row of found.rows)
@@ -121,7 +99,11 @@ const trainer = (() => {
         .map((row) => ({ steps, row }))
         .filter(({ row }) => row.kind !== 'section' && !isMissing(row))
         .filter(({ row }) => {
-          const text = `${row.label} ${title}`.toLowerCase();
+          const rawLabel = plain(row.label);
+          const rawTitle = plain(title);
+          const rawAbout = plain(row.about || '');
+          const ctx = { title: rawTitle, kind: row.kind };
+          const text = `${i18n.searchRow(rawLabel, ctx)} ${i18n.searchRow(rawTitle)} ${i18n.searchText(rawAbout)}`.toLowerCase();
           return wanted.every((word) => text.includes(word));
         });
       if (matches.length) list.push({ row: { kind: 'section', label: title } }, ...matches);
@@ -138,70 +120,141 @@ const trainer = (() => {
     return element;
   }
 
-  const isMissing = (row) => row.available === false; /* in this version of the game */
   const places = (row) => row.decimals || 0;
-  const withUnit = (row, value) => (+value).toFixed(places(row)) + (row.unit || '');
+  const withUnit = (row, value) => (+value).toFixed(places(row)) + i18n.trUnit(row.unit || '');
+  const isNumberSlider = (row) => (row.max - row.min) / (row.step || 1) <= 400;
 
-  /* Each control returns how to show a new value, unless the player is changing it right now. */
+  /* Each control returns { update, sync } so parameter updates apply without losing focus or clobbering pending edits. */
   const controls = {
-    toggle(item, row, set) {
+    toggle(item, getRow, set, sign, ctx) {
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.className = 'switch';
       box.setAttribute('role', 'switch');
-      box.setAttribute('aria-label', plain(row.label));
-      box.onchange = () => set(box.checked);
+      box.setAttribute('aria-label', i18n.trRow(plain(getRow().label), ctx));
+      box.onchange = () => {
+        sign.classList.toggle('on', box.checked);
+        set(box.checked);
+      };
       item.append(box);
-      return (now) => (box.checked = !!now.value);
+      return {
+        sync(now) {
+          box.setAttribute('aria-label', i18n.trRow(plain(now.label), ctx));
+        },
+        update(now) {
+          box.checked = !!now.value;
+          sign.classList.toggle('on', !!now.value);
+        },
+      };
     },
 
-    number(item, row, set) {
-      const mostStops = 400;
-      const isSlider = (row.max - row.min) / row.step <= mostStops;
+    number(item, getRow, set, _sign, ctx) {
+      const initial = getRow();
+      const isSlider = isNumberSlider(initial);
       const value = document.createElement('span');
       value.className = 'value';
       const line = document.createElement('div');
       line.className = 'stepper';
       const input = document.createElement('input');
       input.type = isSlider ? 'range' : 'number';
-      Object.assign(input, { min: row.min, max: row.max, step: isSlider ? row.step : 'any' });
-      input.setAttribute('aria-label', plain(row.label));
-      let current = row.value;
-      const change = (to) => {
-        current = Math.min(row.max, Math.max(row.min, to));
+      Object.assign(input, { min: initial.min, max: initial.max, step: isSlider ? initial.step : 'any' });
+      const labelText = (r) => i18n.trRow(plain(r.label), ctx);
+      const lessLabel = (r) => i18n.stepperLabel('less', labelText(r));
+      const moreLabel = (r) => i18n.stepperLabel('more', labelText(r));
+      input.setAttribute('aria-label', labelText(initial));
+      let current = initial.value;
+      const stepChange = (to) => {
+        const r = getRow();
+        const clamped = Math.min(r.max, Math.max(r.min, to));
+        const nextVal = +clamped.toFixed(places(r));
+        current = nextVal;
         input.value = current;
-        value.textContent = withUnit(row, current);
-        set(+current.toFixed(places(row)));
+        value.textContent = withUnit(r, current);
+        set(nextVal);
       };
-      input.oninput = () => isSlider && (value.textContent = withUnit(row, input.value));
-      input.onchange = () => input.value !== '' && change(+input.value);
-      line.append(
-        button('−', `Less ${plain(row.label)}`, () => change(current - row.step)),
-        input,
-        button('+', `More ${plain(row.label)}`, () => change(current + row.step)),
-      );
+      input.oninput = () => isSlider && (value.textContent = withUnit(getRow(), input.value));
+      input.onchange = () => input.value !== '' && stepChange(+input.value);
+      const dec = button('−', lessLabel(initial), () => stepChange(current - getRow().step));
+      const inc = button('+', moreLabel(initial), () => stepChange(current + getRow().step));
+      line.append(dec, input, inc);
       item.append(value, line);
-      return (now) => {
-        current = now.value;
-        input.value = now.value;
-        value.textContent = withUnit(row, now.value);
+      return {
+        sync(now) {
+          input.min = now.min;
+          input.max = now.max;
+          input.step = isSlider ? now.step : 'any';
+          input.setAttribute('aria-label', labelText(now));
+          dec.setAttribute('aria-label', lessLabel(now));
+          inc.setAttribute('aria-label', moreLabel(now));
+        },
+        update(now) {
+          current = now.value;
+          input.value = now.value;
+          value.textContent = withUnit(now, now.value);
+        },
       };
     },
 
-    choice(item, row, set) {
+    choice(item, getRow, set, _sign, ctx) {
+      const initial = getRow();
+      const labelText = (r) => i18n.trRow(plain(r.label), ctx);
+      if (!initial.names) {
+        const line = document.createElement('div');
+        line.className = 'stepper';
+        const value = document.createElement('span');
+        value.className = 'value';
+        let current = initial.value;
+        const formatChoice = (val, count) => i18n.of(val + 1, count);
+        const prevLabel = (r) => i18n.stepperLabel('prev', labelText(r));
+        const nextLabel = (r) => i18n.stepperLabel('next', labelText(r));
+        const move = (by) => {
+          const r = getRow();
+          const count = Math.max(1, r.count || 1);
+          current = (((current + by) % count) + count) % count;
+          value.textContent = formatChoice(current, count);
+          set(current);
+        };
+        const prev = button('−', prevLabel(initial), () => move(-1));
+        const next = button('+', nextLabel(initial), () => move(1));
+        line.append(prev, value, next);
+        item.append(line);
+        return {
+          sync(now) {
+            prev.setAttribute('aria-label', prevLabel(now));
+            next.setAttribute('aria-label', nextLabel(now));
+          },
+          update(now) {
+            current = now.value;
+            value.textContent = formatChoice(now.value, Math.max(1, now.count || 1));
+          },
+        };
+      }
       const list = document.createElement('select');
-      list.setAttribute('aria-label', plain(row.label));
-      row.names.forEach((name, i) => list.append(new Option(plain(name), i)));
+      list.setAttribute('aria-label', labelText(initial));
+      const optCtx = { title: ctx?.title || '', label: plain(initial.label), kind: 'choice' };
+      initial.names.forEach((name, i) => list.append(new Option(i18n.trRow(plain(name), optCtx), i)));
       list.onchange = () => set(+list.value);
       item.append(list);
-      return (now) => (list.value = now.value);
+      return {
+        sync(now) {
+          list.setAttribute('aria-label', labelText(now));
+        },
+        update(now) {
+          list.value = now.value;
+        },
+      };
     },
 
-    info(item) {
+    info(item, _getRow, _set, _sign, ctx) {
       const value = document.createElement('span');
       value.className = 'value';
       item.append(value);
-      return (now) => (value.textContent = plain(now.value || ''));
+      return {
+        sync() {},
+        update(now) {
+          value.textContent = i18n.trRow(plain(now.value || ''), ctx);
+        },
+      };
     },
   };
 
@@ -213,14 +266,18 @@ const trainer = (() => {
   function pick(at) {
     const list = $('rows');
     const entry = shown[at];
+    if (!entry || !list.children[at]) return;
     list.children[picked]?.querySelector('.pick')?.setAttribute('aria-pressed', false);
     picked = at;
     const b = list.children[at].querySelector('.pick');
     b.setAttribute('aria-pressed', true);
-    pictures.look(entry.row, b.querySelector('.ic'));
+    const title = entry.steps && known.get(pathText(entry.steps))?.title;
+    pictures.look(entry.row, b.querySelector('.ic'), { title: plain(title || ''), kind: entry.row.kind });
     $('stageu').onclick = async () => {
+      const latest = shown[at];
+      if (!latest) return;
       $('stageu').disabled = true;
-      await change(entry.steps, entry.row);
+      await change(latest.steps, latest.row);
       $('stageu').disabled = false;
     };
   }
@@ -260,30 +317,39 @@ const trainer = (() => {
     const back = !isSearch && page && isModels() ? wayBack() : null;
     $('mback').hidden = !back;
     const b = $('mback').firstChild;
-    if (!b.children.length) b.innerHTML = phosphor('arrowcounterclockwise') + `<span>${BACK}</span>`;
-    b.onclick = async () => {
-      b.disabled = true;
-      await change(back.steps, back.row);
-      b.disabled = false;
-    };
+    if (!b.children.length) b.innerHTML = phosphor('arrowcounterclockwise') + '<span></span>';
+    b.lastChild.textContent = i18n.tr(BACK);
+    b.onclick = back
+      ? async () => {
+          const latest = wayBack();
+          if (!latest) return;
+          b.disabled = true;
+          await change(latest.steps, latest.row);
+          b.disabled = false;
+        }
+      : null;
     return !!back;
   }
 
   function makeRow({ steps, row }, at) {
+    let liveRow = row;
+    const getRow = () => liveRow;
     const item = document.createElement('li');
     const title = steps && known.get(pathText(steps))?.title; /* headings of search results have no steps */
+    const rowCtx = { title: plain(title || ''), kind: row.kind };
     if (row.kind === 'section') {
       item.className = 'heading';
-      item.textContent = plain(row.label);
+      item.textContent = i18n.trRow(plain(row.label), rowCtx);
       item.hidden = !item.textContent;
       return item;
     }
     const text = document.createElement('span');
     text.className = 'text';
     const name = document.createElement('b');
-    name.textContent = plain(row.label);
+    const shownLabel = i18n.trRow(plain(row.label), rowCtx);
+    name.textContent = shownLabel;
     text.append(name);
-    const about = isMissing(row) ? 'Not in this version of the game' : plain(row.about || '');
+    const about = isMissing(row) ? i18n.tr('Not in this version of the game') : i18n.tr(plain(row.about || ''));
     if (about) {
       const small = document.createElement('small');
       small.textContent = about;
@@ -307,27 +373,36 @@ const trainer = (() => {
         b.setAttribute('aria-pressed', false);
         b.append(sign, text);
         item.append(b);
+        item.syncRow = (now) => {
+          liveRow = now;
+        };
         return item;
       }
       if (row.picture) {
-        item.onmouseenter = () => pictures.lookBeside(item, row, sign);
+        item.onmouseenter = () => pictures.lookBeside(item, liveRow, sign, rowCtx);
         item.addEventListener('focusin', item.onmouseenter);
       } else item.onmouseenter = pictures.hide;
       item.append(sign, text);
-      const control = controls[row.kind]?.(item, row, (value) => change(steps, row, value));
-      const update =
-        control &&
-        ((now) => {
-          control(now);
-          sign.classList.toggle('on', row.kind === 'toggle' && !!now.value);
-        });
-      update?.(row);
-      item.update = update;
+      const control = controls[row.kind]?.(
+        item,
+        getRow,
+        (value) => change(steps, liveRow, value),
+        sign,
+        rowCtx,
+      );
+      item.syncRow = (now) => {
+        liveRow = now;
+        control?.sync(now);
+      };
+      if (control) {
+        control.update(row);
+        item.update = (now) => control.update(now);
+      }
       if (row.kind === 'action' || row.press) {
-        const verb = isTryingOn ? 'Try on' : 'Use';
-        const b = button(verb, `${verb} ${plain(row.label)}`, async () => {
+        const verb = i18n.tr(isTryingOn ? 'Try on' : 'Use');
+        const b = button(verb, `${verb}: ${shownLabel}`, async () => {
           b.disabled = true;
-          await change(steps, row);
+          await change(steps, liveRow);
           b.disabled = false;
         });
         item.append(b);
@@ -343,44 +418,67 @@ const trainer = (() => {
     const entries = isSearch
       ? results()
       : (page?.rows || []).map((row) => ({ steps: [...path], row }));
-    $('ttitle').textContent = isSearch ? 'Results' : plain(page?.title || (path.length ? '…' : 'Main Menu'));
+    $('ttitle').textContent = isSearch
+      ? i18n.tr('Results')
+      : i18n.trRow(plain(page?.title || (path.length ? '…' : 'Main Menu')));
     $('tback').hidden = isSearch || !path.length;
     const pages = known.size;
     const note = isSearch
       ? isSearching
-        ? `Reading the menu… ${pages} pages so far`
+        ? i18n.readingMenu(pages)
         : entries.length
           ? ''
-          : 'Nothing found. Lists that change, such as vehicles to spawn, are only on their own pages.'
-      : problem;
+          : i18n.tr('Nothing found. Lists that change, such as vehicles to spawn, are only on their own pages.')
+      : i18n.trMsg(problem);
     $('tnote').textContent = note;
     $('tnote').hidden = !note;
 
     isTryingOn = showBack(isSearch);
-    const key = JSON.stringify(
-      entries.map(({ steps, row }) => [
-        steps,
-        row.id,
-        row.kind,
-        row.label,
-        row.available,
-        row.max,
-        row.names?.length,
-      ]),
-    );
+    const key =
+      i18n.lang +
+      JSON.stringify(
+        entries.map(({ steps, row }) => [
+          steps,
+          row.id,
+          row.kind,
+          row.label,
+          row.about || '',
+          row.available,
+          !!row.press,
+          row.picture || '',
+          row.kind === 'number' ? isNumberSlider(row) : '',
+          row.names ? row.names.join('\0') : '',
+          isTryingOn,
+        ]),
+      );
     const list = $('rows');
     if (key !== shownKey) {
       shownKey = key;
       shown = entries;
-      pictures.hide();
+      pictures.reset();
       startPicking(entries);
       list.replaceChildren(...entries.map(makeRow));
-      if (isPicking) pick(shown[picked] && canUse(shown[picked].row) ? picked : shown.findIndex((e) => canUse(e.row)));
+      if (isPicking) {
+        const nextPick =
+          shown[picked] && canUse(shown[picked].row) ? picked : shown.findIndex((e) => canUse(e.row));
+        if (nextPick >= 0) pick(nextPick);
+      }
       return;
     }
-    entries.forEach(({ row }, i) => {
+    shown = entries;
+    entries.forEach(({ steps, row }, i) => {
       const item = list.children[i];
-      if (item.update && (isForced || !item.contains(document.activeElement) || row.kind === 'toggle'))
+      if (!item || !steps) return; // Search headings have no path or control.
+      item.syncRow?.(row);
+      if (hasPendingRow(steps, row.id)) return;
+      const focusedInput =
+        item.contains(document.activeElement) &&
+        document.activeElement.tagName === 'INPUT' &&
+        document.activeElement.type !== 'checkbox';
+      if (
+        item.update &&
+        (isForced || !item.contains(document.activeElement) || row.kind === 'toggle' || (!focusedInput && row.kind === 'number'))
+      )
         item.update(row);
     });
   }
@@ -388,19 +486,22 @@ const trainer = (() => {
   /* Called with every news from the PS5. */
   function show() {
     const isReady = need === '';
-    if (!isReady && need !== 'world' && !isOpen()) known.clear();
+    if (!isReady && need !== 'world' && (page || known.size || client.busy || shownKey)) {
+      // Invalidate requests even if the map is the active tab when the game closes.
+      client.reset();
+      navSeq++;
+      page = null;
+      searchedAll = false;
+      shownKey = '';
+      shown = [];
+      pictures.reset();
+      $('rows').replaceChildren();
+      $('tspin').hidden = $('stage').hidden = $('mback').hidden = true;
+      path.length = 0;
+    }
     options();
     if (!isOpen()) return;
     if (!isReady) {
-      if (need !== 'world') {
-        page = null; /* the game was closed, so all may be different */
-        known.clear();
-        searchedAll = false;
-        shownKey = '';
-        $('rows').replaceChildren();
-        $('stage').hidden = $('mback').hidden = true;
-        path.length = 0;
-      }
       $('trainer').hidden = !page;
       return;
     }
@@ -410,15 +511,17 @@ const trainer = (() => {
       page = null;
       return render();
     }
-    const isIdle = !document.hidden && !queue.length && !isAsking && !isSearching && !words().length;
+    const isIdle = !document.hidden && !client.busy && !isSearching && !words().length;
     if (!page && isIdle && Date.now() - refreshedAt > REFRESH) {
       refreshedAt = Date.now();
       open([...path]);
     } else if (page && !page.changes && isIdle && Date.now() - refreshedAt > REFRESH) {
       refreshedAt = Date.now();
       const steps = [...path];
-      load(steps, true).then((answer) => {
-        if (!answer.rows || pathText(steps) !== pathText(path)) return;
+      const seq = client.revision;
+      const nav = navSeq;
+      load(steps, false).then((answer) => {
+        if (!answer.rows || seq !== client.revision || nav !== navSeq || pathText(steps) !== pathText(path)) return;
         page = answer;
         render();
       });
@@ -460,6 +563,7 @@ const trainer = (() => {
     b.disabled = true;
     const answer = await change(option.page.split('/'), row, isToggle ? !row.value : undefined);
     b.disabled = false;
+    if (answer.cancelled) return;
     if (!answer.ok) say(answer.message, 'bad');
     else say(isToggle ? `${option.row}: ${row.value ? 'off' : 'on'}.` : 'Done.', 'ok');
     showOptions();
@@ -471,12 +575,12 @@ const trainer = (() => {
       OPTIONS.forEach((option) => {
         const b = button('', '', () => useOption(option, b));
         b.innerHTML = phosphor(option.ph) + '<span></span>';
-        b.lastChild.textContent = option.row;
         list.append(b);
       });
     OPTIONS.forEach((option, i) => {
       const now = optionNow(option);
       const b = list.children[i];
+      b.lastChild.textContent = i18n.tr(option.row);
       b.classList.toggle('off', !now);
       b.setAttribute('aria-disabled', !now);
       if (now?.kind === 'toggle') b.setAttribute('aria-pressed', !!now.value);
@@ -484,8 +588,9 @@ const trainer = (() => {
     });
     const head = $('optb');
     if (!head.children.length)
-      head.innerHTML = phosphor('policecar') + '<span>Police and map options</span><small></small>' + icon('next');
-    const count = policeSeen && isPoliceOnMap() ? `${policeSeen} police near` : '';
+      head.innerHTML = phosphor('policecar') + '<span></span><small></small>' + icon('next');
+    head.children[1].textContent = i18n.tr('Police and map options');
+    const count = policeSeen && isPoliceOnMap() ? i18n.policeNear(policeSeen) : '';
     if (head.children[2].textContent !== count) head.children[2].textContent = count;
   }
   const isPoliceOnMap = () => !!optionNow(OPTIONS[0])?.value;
@@ -495,7 +600,7 @@ const trainer = (() => {
     $('opts').hidden = !isUsable;
     if (!isUsable || isOpen() || document.hidden) return;
     showOptions();
-    if ((areOptionsOpen || policeSeen) && !queue.length && !isAsking) readOptions();
+    if ((areOptionsOpen || policeSeen) && !client.busy) readOptions();
   }
   function openOptions(isOpened) {
     areOptionsOpen = isOpened;
@@ -519,7 +624,13 @@ const trainer = (() => {
     document
       .querySelectorAll('[data-m]')
       .forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === name));
-    pictures.hide();
+    if (!isTrainer) {
+      pictures.reset();
+    } else {
+      pictures.hide();
+      pictures.rewatch();
+      if (isPicking && shown[picked]) pick(picked);
+    }
     history.replaceState(null, '', isTrainer ? '#trainer' : location.pathname);
     show();
   }
@@ -535,7 +646,13 @@ const trainer = (() => {
     $('tq').value = '';
     render(true);
   };
+  function relocalize() {
+    shownKey = '';
+    showOptions();
+    render(true);
+  }
+
   setTimeout(() => setMode(location.hash === '#trainer' ? 'trainer' : 'map'));
   setTimeout(() => openOptions(!!localStorage.leonidaOptions));
-  return { show, countPolice, isPoliceOnMap, isThere: false };
+  return { show, countPolice, isPoliceOnMap, relocalize, isThere: false };
 })();

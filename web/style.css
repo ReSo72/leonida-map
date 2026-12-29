@@ -148,13 +148,18 @@ h1 svg {
 #st {
   margin: 4px 0 0;
   color: var(--mut);
+  text-wrap: balance;
 }
 header {
   display: flex;
   justify-content: space-between;
   gap: 12px;
 }
+header > div:first-child {
+  min-width: 0;
+}
 #hud {
+  flex: none;
   display: grid;
   justify-items: end;
   align-content: start;
@@ -277,14 +282,30 @@ header {
   color: var(--acc);
 }
 .by {
-  margin: 0;
+  margin: 4px 0 0;
   font-size: 13px;
   color: var(--mut);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
 }
 .by a {
   color: var(--fg);
   font-weight: 600;
   text-underline-offset: 3px;
+}
+#lang {
+  width: auto;
+  min-height: 26px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 4px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line2);
+  cursor: pointer;
 }
 .quick {
   margin: 0 16px 20px;
@@ -300,7 +321,7 @@ header {
   width: 100%;
   justify-content: flex-start;
   gap: 10px;
-  padding: 0 12px;
+  padding: 6px 10px;
   border: 0;
   border-radius: 0;
   min-height: 46px;
@@ -311,21 +332,30 @@ header {
   color: var(--mut);
 }
 .tabs {
-  display: grid;
-  grid-template-columns: 1.3fr 0.95fr 1fr 1.1fr minmax(44px, 0.7fr);
-  font-size: 14px;
+  display: flex;
+  font-size: 13px;
   margin: 0 16px 8px;
   border: 1px solid var(--line2);
   border-radius: 6px;
   overflow: hidden;
 }
 .tabs button {
+  flex: 1 1 auto;
+  min-width: 0;
   border: 0;
   border-radius: 0;
-  padding: 0 4px;
-  gap: 6px;
+  padding: 0 5px;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--mut);
   outline-offset: -2px;
+}
+.tabs button[data-t='saved'] {
+  flex: 0 0 auto;
+  min-width: 42px;
+  padding: 0 8px;
 }
 .tabs button + button {
   border-inline-start: 1px solid var(--line);
@@ -338,13 +368,12 @@ header {
   width: 18px;
   height: 18px;
 }
-.tabs button {
-  min-width: 0;
-  gap: 5px;
-}
 .tabs small {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
+}
+.tabs small:empty {
+  display: none;
 }
 .find {
   display: grid;
@@ -468,6 +497,13 @@ aside > * {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   box-shadow: 0 1px 0 var(--line);
+  contain: layout style;
+}
+/* Defer off-screen catalogue rows. Keep each measured height once visible.
+   Mission descriptions and progress rows have more variable heights. */
+#list li:has(> .f) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 64px;
 }
 #list button {
   border: 0;
@@ -613,11 +649,23 @@ aside > * {
   color: var(--mut);
   margin-inline-end: 2px;
 }
-#lay {
+.mapbar {
   position: absolute;
   top: 16px;
-  inset-inline-start: 16px;
-  max-width: calc(100% - 270px);
+  inset-inline: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+  pointer-events: none;
+}
+#lay {
+  grid-column: 1;
+  justify-self: start;
+  pointer-events: none;
+}
+#lay > * {
+  pointer-events: auto;
 }
 #lay i {
   width: 22px;
@@ -777,11 +825,12 @@ canvas:focus-visible {
   outline-offset: -3px;
 }
 .ctl {
-  position: absolute;
-  top: 16px;
-  inset-inline-end: 16px;
+  grid-column: 2;
+  justify-self: end;
   display: flex;
   gap: 8px;
+  white-space: nowrap;
+  pointer-events: auto;
 }
 .ctl button {
   min-width: 44px;
@@ -891,6 +940,22 @@ canvas:focus-visible {
   color: inherit;
   text-underline-offset: 0.18em;
 }
+@media (max-width: 940px) {
+  .mapbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ctl {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+  }
+  #lay {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: stretch;
+    justify-content: flex-end;
+  }
+}
 @media (max-width: 760px) {
   body {
     grid-template-columns: minmax(0, 1fr);
@@ -909,9 +974,10 @@ canvas:focus-visible {
   h1 {
     font-size: 20px;
   }
-  .ctl {
+  .mapbar {
     top: 12px;
-    inset-inline-end: 12px;
+    inset-inline: 12px;
+    gap: 8px;
   }
   .foot {
     inset-inline: 12px;
@@ -922,9 +988,6 @@ canvas:focus-visible {
     inset-inline-start: 12px;
   }
   #lay {
-    top: 64px;
-    inset-inline: 12px;
-    max-width: none;
     justify-content: flex-end;
   }
   #lay button {
@@ -987,6 +1050,40 @@ canvas:focus-visible {
     width: 1px;
     height: 1px;
     overflow: hidden;
+  }
+}
+/* A desktop sidebar can be narrower than a phone once its scrollbar appears. */
+@media (min-width: 761px) {
+  .tabs button {
+    padding-inline: 2px;
+    gap: 3px;
+  }
+  .tabs button[data-t='saved'] {
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 400px) {
+  .tabs {
+    font-size: 12px;
+  }
+  .tabs button {
+    padding: 0 4px;
+    gap: 3px;
+  }
+  .tabs button[data-t='saved'] {
+    min-width: 38px;
+    padding: 0 6px;
+  }
+}
+@media (max-width: 359px) {
+  .tabs {
+    margin-inline: 8px;
+  }
+  .tabs button[data-t='live'],
+  .tabs button[data-t='saved'] {
+    flex-direction: column;
+    gap: 0;
+    padding-inline: 3px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

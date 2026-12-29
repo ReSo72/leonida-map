@@ -1,23 +1,26 @@
 /* put in by tools/build_page.py */
-const { data: D, tiles: R, markers: I, icons: P0, kinds: C0, labels: L0, phosphor: PH } = /*PAGE_DATA*/ null;
+const { data: D, tiles: R, markers: I, icons: P0, kinds: C0, labels: L0, phosphor: PH, catalogue, notesMax } = /*PAGE_DATA*/ null;
 const $ = (i) => document.getElementById(i);
 const all = [];
 for (const k of ['places', 'secrets'])
-  D[k].rows.forEach((r, i) =>
+  D[k].rows.forEach((r, i) => {
+    const cat = D[k].cats[r[3]];
+    const unnamed = !r[0];
     all.push({
       k,
       i,
       id: all.length,
       m: 0,
-      n: r[0] || 'Unnamed place',
+      unnamed,
+      n: unnamed ? i18n.tr('Unnamed place') : r[0],
       x: r[1],
       y: r[2],
-      c: D[k].cats[r[3]],
+      c: cat,
       t: L0[all.length],
-      ic: C0[D[k].cats[r[3]].split(':')[0]][0],
-      low: (r[0] + ' ' + D[k].cats[r[3]]).toLowerCase(),
-    }),
-  );
+      ic: C0[cat.split(':')[0]][0],
+      low: ((unnamed ? i18n.searchText('Unnamed place') : r[0]) + ' ' + i18n.searchCat(cat)).toLowerCase(),
+    });
+  });
 let need = 'start',
   me = null,
   sel = null,
@@ -32,18 +35,41 @@ const icon = (n, c = '') => `<svg class="${c}"><use href="#i-${n}"/></svg>`,
   SPIN = '<span class="spin"></span>',
   FOUND =
     '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path class="tick" d="m8 12.300 2.700 2.700L16 9.500"/></svg>';
-const far = (d) => (d < 995 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km'),
+const far = (d) => i18n.far(d),
   dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const art = (n) => `<svg viewBox="0 0 24 24"><path d="${P0[n]}"/></svg>`,
+  artCache = new Map(),
+  artNode = (n) => {
+    let svg = artCache.get(n);
+    if (!svg) {
+      const t = document.createElement('template');
+      t.innerHTML = art(n);
+      svg = t.content.firstElementChild;
+      artCache.set(n, svg);
+    }
+    return svg.cloneNode(true);
+  },
   shape = {},
   glyph = (n) => (shape[n] ??= new Path2D(P0[n]));
-/* the round, square or diamond sign in front of a name; a mission shows its person's first letter */
-function sign(p) {
-  const e = document.createElement('span');
+let foundProto = null;
+function foundBtn() {
+  if (!foundProto) {
+    foundProto = document.createElement('button');
+    foundProto.className = 'f';
+    foundProto.innerHTML = FOUND;
+  }
+  return foundProto.cloneNode(true);
+}
+function signKey(p) {
+  const h = !p.g && p.c ? hue(p) || '' : '';
+  return `${p.ic || ''}|${p.let || ''}|${p.g || ''}|${p.m & 1}|${h}`;
+}
+function fillSign(e, p) {
   e.className = 'ic ' + (p.g || (p.m & 1 ? 'on' : ''));
-  e.setAttribute('aria-hidden', 'true');
+  e.style.background = '';
+  e.style.color = '';
   if (p.ic) {
-    e.innerHTML = art(p.ic);
+    e.replaceChildren(artNode(p.ic));
     const h = !p.g && p.c && hue(p);
     if (h && !(p.m & 1)) {
       e.style.background = h;
@@ -52,8 +78,14 @@ function sign(p) {
   } else {
     const b = document.createElement('b');
     b.textContent = p.let || '?';
-    e.append(b);
+    e.replaceChildren(b);
   }
+}
+/* the round, square or diamond sign in front of a name; a mission shows its person's first letter */
+function sign(p) {
+  const e = document.createElement('span');
+  e.setAttribute('aria-hidden', 'true');
+  fillSign(e, p);
   return e;
 }
 /* descriptions are the game's own, asked for one at a time while it runs; without one, what this kind of place is */
@@ -74,7 +106,7 @@ const plain = (t) =>
       .replace(/~[^~]*~/g, '')
       .replace(/\s+/g, ' ')
       .trim(),
-  about = (p) => told.get(p.t) || (p.g ? STAND[p.g] : p.k ? C0[p.c.split(':')[0]][1] : '');
+  about = (p) => told.get(p.t) || i18n.tr(p.g ? STAND[p.g] : p.k ? C0[p.c.split(':')[0]][1] : '');
 let asking = 0;
 const queue = [],
   waiting = new Set();
@@ -187,8 +219,7 @@ let picked = new Set(F.cats),
   sortAt = null;
 const key = (p) => p.k + ':' + (p.g ? KIND[p.g] : p.c),
   inTab = (p) => (F.tab == 'saved' ? p.m & 1 : p.k == F.tab);
-const plural = (n, w) => n.toLocaleString() + ' ' + w + (n == 1 ? '' : 's'),
-  word = () => (F.tab == 'live' ? 'marker' : F.tab == 'secrets' ? 'secret' : 'place');
+const word = () => (F.tab == 'live' ? 'marker' : F.tab == 'secrets' ? 'secret' : 'place');
 /* what the game has on its own map now */
 let live = [],
   liveKey = '',
@@ -259,13 +290,13 @@ function progress() {
         x.className = 'p';
         x.append(sign({ ic: C0[c.split(':')[0]][0], c }), t);
         x.onclick = () => openSet(c);
-        n.textContent = c.replace('Cards: ', '');
+        n.textContent = i18n.trCat(c.replace('Cards: ', ''));
       } else x.append(t);
       nb.className = 'nb';
-      nb.textContent = 'Nearest';
+      nb.textContent = i18n.tr('Nearest');
       nb.setAttribute(
         'aria-label',
-        'Show the nearest one missing' + (c == null ? '' : ' from ' + n.textContent),
+        i18n.tr('Nearest') + (c == null ? '' : ': ' + n.textContent),
       );
       nb.onclick = () => {
         const p = closest(missing(c));
@@ -273,7 +304,7 @@ function progress() {
       };
       ok.className = 'ok';
       ok.innerHTML = icon('ok');
-      ok.append('Done');
+      ok.append(i18n.tr('Done'));
       li.append(x, nb, ok);
       return { c, li, n, sub, i, nb, ok };
     };
@@ -282,7 +313,7 @@ function progress() {
       head = (t) => {
         const h = document.createElement('li');
         h.className = 'hd';
-        h.textContent = t;
+        h.textContent = i18n.tr(t);
         f.append(h);
       };
     progRows = [make('sum', null)];
@@ -301,33 +332,181 @@ function progress() {
     box.replaceChildren(f);
     box.scrollTop = 0;
   }
+  const o = me || v,
+    ox = o.x,
+    oy = o.y,
+    stats = new Map();
+  const sum = { total: 0, left: 0, near: null, nearD2: Infinity };
+  stats.set(null, sum);
+  for (const p of all) {
+    if (p.k != 'secrets') continue;
+    let st = stats.get(p.c);
+    if (!st) {
+      st = { total: 0, left: 0, near: null, nearD2: Infinity };
+      stats.set(p.c, st);
+    }
+    st.total++;
+    sum.total++;
+    if (!(p.m & 2)) {
+      const dx = p.x - ox,
+        dy = p.y - oy,
+        d2 = dx * dx + dy * dy;
+      st.left++;
+      sum.left++;
+      if (d2 < st.nearD2) {
+        st.nearD2 = d2;
+        st.near = p;
+      }
+      if (d2 < sum.nearD2) {
+        sum.nearD2 = d2;
+        sum.near = p;
+      }
+    }
+  }
   for (const o of progRows) {
-    const total = all.filter((p) => p.k == 'secrets' && (o.c == null || p.c == o.c)).length,
-      left = missing(o.c),
-      got = total - left.length,
-      p = closest(left),
-      t = `${got} of ${total}`;
+    const st = stats.get(o.c) || { total: 0, left: 0, near: null },
+      total = st.total,
+      got = total - st.left,
+      p = st.near;
     if (o.c == null) {
-      o.n.textContent = t + ' found';
-      o.sub.textContent = left.length
-        ? 'Counts what you tick as found here, not your save.'
-        : 'You have found everything.';
-    } else o.sub.textContent = t + (p && me ? ' · nearest ' + far(dist(p, me)) : '');
-    o.i.style.width = (got / total) * 100 + '%';
+      o.n.textContent = i18n.foundTotal(got, total);
+      o.sub.textContent = st.left
+        ? i18n.tr('Counts what you tick as found here, not your save.')
+        : i18n.tr('You have found everything.');
+    } else o.sub.textContent = i18n.progressSub(got, total, p && me ? dist(p, me) : null);
+    o.i.style.width = total ? (got / total) * 100 + '%' : '0%';
     const had = document.activeElement == o.nb;
-    o.nb.hidden = !left.length;
-    o.ok.hidden = !!left.length;
+    o.nb.hidden = !st.left;
+    o.ok.hidden = !!st.left;
     if (had && o.nb.hidden) (o.li.querySelector('.p') || $('tabs').querySelector('[data-t=prog]')).focus();
   }
 }
 const isProg = () => F.tab == 'prog';
+const rowCache = new WeakMap(),
+  hdCache = new Map();
+let moreRow = null,
+  renderedItems = [],
+  lastRenderedHd = '';
+function getHeading(hd) {
+  let h = hdCache.get(hd);
+  if (!h) {
+    h = document.createElement('li');
+    h.className = 'hd';
+    hdCache.set(hd, h);
+  }
+  const txt = i18n.tr(hd);
+  if (h.textContent !== txt) h.textContent = txt;
+  return h;
+}
+function appendMore() {
+  const box = $('list'),
+    at = limit,
+    prevTop = box.scrollTop;
+  limit += 200;
+  const slice = shown.slice(at, limit);
+  if (moreRow?.li.parentNode === box) moreRow.li.remove();
+  const frag = document.createDocumentFragment();
+  let last = lastRenderedHd;
+  for (const p of slice) {
+    const hd = p.g ? HEAD[p.g] : F.tab == 'saved' && pins.length ? 'Places and secrets' : '';
+    if (hd && hd != last) {
+      last = hd;
+      frag.append(getHeading(hd));
+    }
+    frag.append(getRow(p));
+    renderedItems.push(p);
+  }
+  lastRenderedHd = last;
+  if (shown.length > limit) frag.append(getMoreRow(Math.min(200, shown.length - limit)));
+  box.append(frag);
+  box.scrollTop = prevTop;
+  shown[at]?.el?.firstElementChild.focus();
+}
+function getMoreRow(moreN) {
+  if (!moreRow) {
+    const li = document.createElement('li'),
+      b = document.createElement('button');
+    b.className = 'more';
+    b.onclick = appendMore;
+    li.append(b);
+    li.style.gridTemplateColumns = '1fr';
+    moreRow = { li, b };
+  }
+  const txt = i18n.showMore(moreN);
+  if (moreRow.b.textContent !== txt) moreRow.b.textContent = txt;
+  return moreRow.li;
+}
+function getRow(p) {
+  let rec = rowCache.get(p);
+  const isReal = real(p);
+  if (!rec || rec.isReal !== isReal) {
+    const li = document.createElement('li'),
+      b = document.createElement('button'),
+      ic = document.createElement('span'),
+      tx = document.createElement('span'),
+      nm = document.createElement('b'),
+      sub = document.createElement('small');
+    b.className = 'p';
+    b.onclick = () => pick(p, true);
+    ic.setAttribute('aria-hidden', 'true');
+    tx.className = 'tx';
+    tx.append(nm, sub);
+    b.append(ic, tx);
+    li.append(b);
+    let g = null;
+    if (isReal) {
+      g = foundBtn();
+      g.onclick = () => mark(p, 2);
+      li.append(g);
+    } else li.style.gridTemplateColumns = '1fr';
+    rec = {
+      li,
+      b,
+      ic,
+      tx,
+      nm,
+      sub,
+      ds: null,
+      g,
+      isReal,
+      icKey: '',
+      cls: '',
+      nmTxt: '',
+      dsTxt: '',
+      cur: '',
+      pressed: '',
+      fTitle: '',
+      fAria: '',
+    };
+    rowCache.set(p, rec);
+  }
+  p.el = rec.li;
+  row(p);
+  return rec.li;
+}
+function setText(el, val) {
+  const s = String(val);
+  if (el.textContent !== s) el.textContent = s;
+}
+function setHidden(el, val) {
+  const b = !!val;
+  if (el.hidden !== b) el.hidden = b;
+}
+function setAttr(el, name, val) {
+  const s = String(val);
+  if (el.getAttribute(name) !== s) el.setAttribute(name, s);
+}
 function filter(keep) {
-  document.querySelector('.find').hidden = $('info').hidden = isProg();
-  $('who').hidden = $('lay').hidden = F.tab != 'live';
-  $('quickn').hidden = F.tab != 'places';
-  document.querySelectorAll('[data-w]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.w == F.who));
+  setHidden(document.querySelector('.find'), isProg());
+  setHidden($('info'), isProg());
+  setHidden($('who'), F.tab != 'live');
+  setHidden($('lay'), F.tab != 'live');
+  setHidden($('quickn'), F.tab != 'places');
+  document.querySelectorAll('[data-w]').forEach((b) => setAttr(b, 'aria-pressed', b.dataset.w == F.who));
   if (isProg()) {
-    for (const p of shown) p.el = null;
+    for (const p of renderedItems) p.el = null;
+    renderedItems = [];
+    lastRenderedHd = '';
     picked.clear();
     F.cats = [];
     try {
@@ -337,23 +516,20 @@ function filter(keep) {
     shown = missing();
     sortAt = me && { x: me.x, y: me.y };
     progress();
-    $('sc').textContent = all.filter((p) => p.m & 1).length + pins.length || '';
-    document
-      .querySelectorAll('[data-t]')
-      .forEach((b) => b.setAttribute('aria-pressed', b.dataset.t == F.tab));
+    setText($('sc'), all.filter((p) => p.m & 1).length + pins.length || '');
+    document.querySelectorAll('[data-t]').forEach((b) => setAttr(b, 'aria-pressed', b.dataset.t == F.tab));
     return draw();
   }
   const q = $('q').value.trim().toLowerCase(),
     box = $('list'),
     top = box.scrollTop;
   if (!keep) limit = 200;
-  for (const p of shown) p.el = null;
   F.cats = [...picked];
   try {
     localStorage.leonida = JSON.stringify(F);
   } catch {}
   const pool = poolOf(),
-    byName = (a, b) => a.n.localeCompare(b.n);
+    byName = (a, b) => displayName(a).localeCompare(displayName(b), i18n.lang);
   shown = pool.filter(
     (p) =>
       (!picked.size || picked.has(key(p))) &&
@@ -361,110 +537,188 @@ function filter(keep) {
       (!q || p.low.includes(q)),
   );
   if (F.sort == 'near' && me) {
-    sortAt = { x: me.x, y: me.y };
-    shown.sort((a, b) => dist(a, me) - dist(b, me));
-  } else if (F.sort == 'cat') shown.sort((a, b) => a.c.localeCompare(b.c) || byName(a, b));
+    const mx = me.x,
+      my = me.y;
+    sortAt = { x: mx, y: my };
+    shown.sort((a, b) => (a.x - mx) ** 2 + (a.y - my) ** 2 - ((b.x - mx) ** 2 + (b.y - my) ** 2));
+  } else if (F.sort == 'cat')
+    shown.sort((a, b) => trPlaceCat(a).localeCompare(trPlaceCat(b), i18n.lang) || byName(a, b));
   else shown.sort(byName);
   if (F.tab == 'live' || F.tab == 'saved')
     shown.sort((a, b) => 'powmhavs'.indexOf(a.g || 'z') - 'powmhavs'.indexOf(b.g || 'z') || 0);
-  const f = document.createDocumentFragment();
+  const slice = shown.slice(0, limit),
+    targetNodes = [],
+    nextRendered = [];
   let last = '';
-  for (const p of shown.slice(0, limit)) {
+  for (const p of slice) {
     const hd = p.g ? HEAD[p.g] : F.tab == 'saved' && pins.length ? 'Places and secrets' : '';
     if (hd && hd != last) {
-      const h = document.createElement('li');
-      h.className = 'hd';
-      h.textContent = last = hd;
-      f.append(h);
+      last = hd;
+      targetNodes.push(getHeading(hd));
     }
-    const li = document.createElement('li'),
-      b = document.createElement('button'),
-      g = document.createElement('button');
-    b.className = 'p';
-    b.onclick = () => pick(p, true);
-    g.className = 'f';
-    g.innerHTML = FOUND;
-    g.title = 'Found';
-    g.setAttribute('aria-label', 'Found: ' + p.n);
-    g.onclick = () => mark(p, 2);
-    li.append(b);
-    if (real(p)) li.append(g);
-    else li.style.gridTemplateColumns = '1fr';
-    p.el = li;
-    row(p);
-    f.append(li);
+    targetNodes.push(getRow(p));
+    nextRendered.push(p);
   }
-  if (shown.length > limit) {
-    const li = document.createElement('li'),
-      b = document.createElement('button');
-    b.className = 'more';
-    b.textContent = `Show ${Math.min(200, shown.length - limit)} more`;
-    b.onclick = () => {
-      const at = limit;
-      limit += 200;
-      filter(true);
-      box.children[at]?.firstElementChild.focus();
-    };
-    li.append(b);
-    li.style.gridTemplateColumns = '1fr';
-    f.append(li);
+  lastRenderedHd = last;
+  if (shown.length > limit) targetNodes.push(getMoreRow(Math.min(200, shown.length - limit)));
+  const targetSet = new Set(targetNodes);
+  for (const p of renderedItems) if (!targetSet.has(p.el)) p.el = null;
+  renderedItems = nextRendered;
+  const children = box.children;
+  let same = children.length === targetNodes.length;
+  if (same) {
+    for (let i = 0; i < targetNodes.length; i++) {
+      if (children[i] !== targetNodes[i]) {
+        same = false;
+        break;
+      }
+    }
   }
-  box.replaceChildren(f);
-  box.scrollTop = keep ? top : 0;
+  if (!same) {
+    const activeEl = box.contains(document.activeElement) ? document.activeElement : null;
+    let prefixLen = children.length;
+    if (prefixLen && moreRow && children[prefixLen - 1] === moreRow.li) prefixLen--;
+    let isPrefix = prefixLen > 0 && prefixLen <= targetNodes.length;
+    if (isPrefix) {
+      for (let i = 0; i < prefixLen; i++) {
+        if (children[i] !== targetNodes[i]) {
+          isPrefix = false;
+          break;
+        }
+      }
+    }
+    if (isPrefix) {
+      if (moreRow?.li.parentNode === box) moreRow.li.remove();
+      const frag = document.createDocumentFragment();
+      for (let i = prefixLen; i < targetNodes.length; i++) frag.append(targetNodes[i]);
+      box.append(frag);
+    } else {
+      for (let node = box.firstElementChild; node; ) {
+        const next = node.nextElementSibling;
+        if (!targetSet.has(node)) node.remove();
+        node = next;
+      }
+      let cursor = box.firstElementChild;
+      for (let i = 0; i < targetNodes.length; i++) {
+        const node = targetNodes[i];
+        if (node === cursor) cursor = cursor.nextElementSibling;
+        else box.insertBefore(node, cursor);
+      }
+    }
+    if (activeEl && activeEl.isConnected && document.activeElement !== activeEl) {
+      activeEl.focus({ preventScroll: true });
+    }
+  }
+  if (!keep) box.scrollTop = 0;
+  else if (box.scrollTop !== top) box.scrollTop = top;
   const got = pool.filter((p) => p.m & 2).length,
     on = picked.size || (F.hide && F.tab != 'live') || q;
-  $('n').textContent =
+  setText(
+    $('n'),
     F.tab == 'live' && F.who && me && !pool.length
-      ? `Nothing seen as ${NAME[F.who]} yet. Play as ${NAME[F.who]} with this page open and it fills up.`
+      ? i18n.noMissionsAs(F.who)
       : F.tab == 'live' && (!pool.length || (!me && !live.length))
         ? !me
-          ? 'Missions show up here once you are in the game world.'
-          : 'No missions on your map right now.'
+          ? i18n.tr('Missions show up here once you are in the game world.')
+          : i18n.tr('No missions on your map right now.')
         : F.tab == 'live' && !on
-          ? ((n) => (n ? plural(n, 'mission') + ' on your map now' : 'No missions on your map right now'))(
+          ? ((n) => (n ? i18n.missionsOnMap(n) : i18n.tr('No missions on your map right now.')))(
               live.filter((p) => p.g == 'm' || p.g == 'o').length,
             )
           : F.tab == 'saved' && !pool.length
-            ? 'Nothing starred yet. Pick a place, then press the star.'
+            ? i18n.tr('Nothing starred yet. Pick a place, then press the star.')
             : !shown.length
-              ? 'Nothing matches.'
-              : (on ? `${shown.length.toLocaleString()} of ` : '') +
-                plural(pool.length, word()) +
-                (got ? `, ${got} found` : '');
-  $('clr').hidden = !on;
+              ? i18n.tr('Nothing matches.')
+              : i18n.listCount(shown.length, pool.length, word(), got, !!on),
+  );
+  setHidden($('clr'), !on);
   const c = picked.size + (F.hide && F.tab != 'live' ? 1 : 0);
-  $('hide').parentNode.hidden = F.tab == 'live';
-  $('fc').hidden = !c;
-  $('fc').textContent = c;
-  $('show').textContent = 'Show ' + plural(shown.length, word());
-  $('none').disabled = !c;
-  $('sc').textContent = all.filter((p) => p.m & 1).length + pins.length || '';
-  document.querySelectorAll('[data-t]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.t == F.tab));
+  setHidden($('hide').parentNode, F.tab == 'live');
+  setHidden($('fc'), !c);
+  setText($('fc'), c);
+  setText($('show'), i18n.showCount(shown.length, word()));
+  if ($('none').disabled !== !c) $('none').disabled = !c;
+  setText($('sc'), all.filter((p) => p.m & 1).length + pins.length || '');
+  document.querySelectorAll('[data-t]').forEach((b) => setAttr(b, 'aria-pressed', b.dataset.t == F.tab));
   draw();
 }
-const under = (p) => [p.g ? p.who : p.c, me && far(dist(p, me))].filter(Boolean).join(' · ');
+const trPlaceCat = (p, forceLang) => {
+  if (!p.g) return i18n.trCat(p.c, forceLang);
+  if (p.gone) return i18n.tr('No longer on your map', null, forceLang);
+  const base = i18n.tr(KIND[p.g] || p.c, null, forceLang);
+  const parts = [base];
+  if (p.what) parts.push(i18n.tr(p.what, null, forceLang));
+  if (p.way && p.g != 'w') parts.push(i18n.tr('your waypoint', null, forceLang));
+  return parts.join(', ');
+};
+const trWho = (p) => {
+  if (!p.who) return '';
+  return p.who
+    .split(', ')
+    .map((s) => i18n.tr(s))
+    .join(', ');
+};
+const under = (p) => [p.g ? trWho(p) : trPlaceCat(p), me && far(dist(p, me))].filter(Boolean).join(' · ');
+const displayName = (p) => (!p.k || p.g && p.g !== 'p') ? i18n.tr(p.n) : p.n;
 function row(p) {
   const li = p.el;
   if (!li) return;
-  li.className = (p == sel ? 'cur' : '') + (p.m & 2 ? ' got' : '');
-  const b = li.firstElementChild,
-    x = document.createElement('span'),
-    n = document.createElement('b'),
-    s = document.createElement('small');
-  x.className = 'tx';
-  n.textContent = p.n;
-  p.sub = s;
-  s.textContent = under(p);
-  x.append(n, s);
-  if (p.g && about(p) && (p.g != 'v' || told.has(p.t))) {
-    const d = document.createElement('span');
-    d.className = 'ds';
-    d.textContent = about(p);
-    x.append(d);
+  const rec = rowCache.get(p);
+  if (!rec) return;
+  const cls = (p == sel ? 'cur' : '') + (p.m & 2 ? ' got' : '');
+  if (rec.cls !== cls) {
+    rec.cls = cls;
+    li.className = cls;
   }
-  b.replaceChildren(sign(p), x);
-  b.setAttribute('aria-current', p == sel);
-  if (real(p)) li.lastChild.setAttribute('aria-pressed', !!(p.m & 2));
+  const nameTxt = displayName(p);
+  if (rec.nmTxt !== nameTxt) {
+    rec.nmTxt = nameTxt;
+    rec.nm.textContent = nameTxt;
+  }
+  setText(rec.sub, under(p));
+  const dsTxt = p.g && about(p) && (p.g != 'v' || told.has(p.t)) ? about(p) : '';
+  if (dsTxt) {
+    if (!rec.ds) {
+      rec.ds = document.createElement('span');
+      rec.ds.className = 'ds';
+      rec.tx.append(rec.ds);
+    }
+    if (rec.dsTxt !== dsTxt) {
+      rec.dsTxt = dsTxt;
+      rec.ds.textContent = dsTxt;
+    }
+  } else if (rec.ds) {
+    rec.ds.remove();
+    rec.ds = null;
+    rec.dsTxt = '';
+  }
+  const ik = signKey(p);
+  if (rec.icKey !== ik) {
+    rec.icKey = ik;
+    fillSign(rec.ic, p);
+  }
+  const cur = String(p == sel);
+  if (rec.cur !== cur) {
+    rec.cur = cur;
+    rec.b.setAttribute('aria-current', cur);
+  }
+  if (rec.g) {
+    const fTitle = i18n.tr('Found');
+    if (rec.fTitle !== fTitle) {
+      rec.fTitle = fTitle;
+      rec.g.title = fTitle;
+    }
+    const fAria = fTitle + ': ' + nameTxt;
+    if (rec.fAria !== fAria) {
+      rec.fAria = fAria;
+      rec.g.setAttribute('aria-label', fAria);
+    }
+    const pressed = String(!!(p.m & 2));
+    if (rec.pressed !== pressed) {
+      rec.pressed = pressed;
+      rec.g.setAttribute('aria-pressed', pressed);
+    }
+  }
 }
 function catList() {
   const m = new Map();
@@ -485,7 +739,7 @@ function catList() {
   for (const k of picked) if (!m.has(k)) picked.delete(k);
   $('cats').replaceChildren(
     ...[...m]
-      .sort((a, b) => a[1][0].localeCompare(b[1][0]))
+      .sort((a, b) => i18n.trCat(a[1][0]).localeCompare(i18n.trCat(b[1][0]), i18n.lang))
       .map(([k, [c, n, g, ic]]) => {
         const l = document.createElement('label'),
           i = document.createElement('input'),
@@ -498,8 +752,8 @@ function catList() {
           i.checked ? picked.add(k) : picked.delete(k);
           filter();
         };
-        t.textContent = c;
-        s.textContent = g ? `${g} of ${n}` : n;
+        t.textContent = i18n.trCat(c);
+        s.textContent = g ? i18n.of(g, n) : n;
         l.insertAdjacentHTML('beforeend', art(ic));
         l.prepend(i);
         l.append(t, s);
@@ -556,64 +810,41 @@ document.querySelectorAll('[data-t]').forEach(
       filter();
     }),
 );
-let marksOk = false;
-async function marks() {
-  try {
-    const x = await fetch('/marks', { signal: AbortSignal.timeout(4000) }),
-      t = await x.text();
-    if (!x.ok || t.length != all.length) return;
-    marksOk = true;
-    let ch = false;
+const progressError = (message) => say(message, 'bad');
+const markStore = mapProgress.marks({
+  catalogue,
+  count: all.length,
+  error: progressError,
+  update(text) {
+    let changed = false;
     all.forEach((p, i) => {
-      const m = t.charCodeAt(i) & 3;
-      if (p.m != m) {
+      const m = Number(text[i]);
+      if (p.m !== m) {
         p.m = m;
-        ch = true;
+        changed = true;
       }
     });
-    if (ch) {
+    if (changed) {
       filter(true);
       panel();
     }
-  } catch {}
-}
-async function mark(p, bit) {
-  const old = p.m,
-    put = (m) => {
-      p.m = m;
-      const f = document.activeElement?.closest?.('#list') ? 1 : 0;
-      if (isProg()) filter(true);
-      else if ((F.hide && bit == 2) || (F.tab == 'saved' && bit == 1)) {
-        const i = shown.indexOf(p);
-        filter(true);
-        if (f) ($('list').children[Math.min(i, $('list').children.length - 1)]?.lastChild || $('q')).focus();
-      } else {
-        const l = p.el;
-        row(p);
-        const g = poolOf();
-        $('sc').textContent = all.filter((o) => o.m & 1).length + pins.length || '';
-        count(g);
-        draw();
-      }
-      panel();
-    };
-  put(old ^ bit);
-  try {
-    const x = await fetch(`/mark?n=${p.id}&v=${p.m}`, {
-        method: 'POST',
-        headers: { 'X-Leonida': '1' },
-        signal: AbortSignal.timeout(6000),
-      }),
-      j = await x.json();
-    if (!j.ok) throw 0;
-  } catch {
-    put(old);
-    say('Could not save that on the PS5.', 'bad');
-  }
-}
-function count(pool) {
-  const g = pool.filter((p) => p.m & 2).length;
-  $('n').textContent = $('n').textContent.replace(/, \d+ found$/, '') + (g ? `, ${g} found` : '');
+  },
+});
+function mark(p, bit) {
+  const display = (value) => {
+    if (p.m === value) return;
+    const focused = p.el?.contains(document.activeElement);
+    const index = focused ? shown.indexOf(p) : -1;
+    p.m = value;
+    filter(true);
+    panel();
+    if (focused && !p.el) {
+      const next = shown[Math.min(index, shown.length - 1)];
+      (next?.el?.lastElementChild || $('q')).focus();
+    }
+  };
+  display(p.m ^ bit);
+  return markStore.set(p.id, bit, !!(p.m & bit), display);
 }
 $('star').onclick = () => (real(sel) ? mark(sel, 1) : sel && (!sel.k || sel.g == 'p') && pinIt());
 $('got').onclick = () => real(sel) && mark(sel, 2);
@@ -625,7 +856,7 @@ function pick(p, center) {
   $('sel').hidden = !p;
   if (p) {
     ask(p);
-    $('sn').textContent = p.n;
+    $('sn').textContent = displayName(p);
     if (center) {
       setFollow(false);
       v.x = p.x;
@@ -641,36 +872,11 @@ const NAME = { 1: 'Jason', 2: 'Lucia' },
   pins = [],
   olds = new Map(),
   seen = new Map();
-let as = 0,
-  noteT = 0,
-  notesOk = false;
-const str = (t, n) => (typeof t == 'string' ? t.slice(0, n) : ''),
-  num = (x) => Number.isFinite(x) && Math.abs(x) < 2e4;
-function readNotes(j, all_) {
-  for (const e of Array.isArray(j?.seen) ? j.seen.slice(0, 300) : []) {
-    if (!Array.isArray(e)) continue;
-    const [n, w, x, y, t, l, ic] = e;
-    if (!str(n, 96) || !num(x) || !num(y)) continue;
-    const o = seen.get(n);
-    if (o) o.w |= w & 3;
-    else
-      seen.set(str(n, 96), {
-        n: str(n, 96),
-        w: w & 3,
-        x,
-        y,
-        t: t >>> 0,
-        let: str(l, 2),
-        ic: P0[ic] ? ic : '',
-      });
-  }
-  if (all_) {
-    pins.length = 0;
-    for (const e of Array.isArray(j?.pins) ? j.pins.slice(0, 200) : [])
-      if (Array.isArray(e) && num(e[1]) && num(e[2])) pins.push(pinOf(str(e[0], 40) || 'Pin', e[1], e[2]));
-  }
-}
-const pinOf = (n, x, y) => ({
+let as = 0;
+const oneDecimal = (v) => Math.round(v * 10) / 10;
+const pinSearch = (n) => (n + ' ' + i18n.searchText('My pin')).toLowerCase();
+const pinOf = (n, x, y, pinId) => ({
+  pinId,
   k: 'pin',
   g: 'p',
   ic: 'pin',
@@ -680,57 +886,44 @@ const pinOf = (n, x, y) => ({
   y,
   c: 'My pin',
   who: '',
-  low: n.toLowerCase() + ' my pin',
+  low: pinSearch(n),
 });
-async function loadNotes() {
-  try {
-    const x = await fetch('/notes', { signal: AbortSignal.timeout(4000) });
-    if (!x.ok) return;
-    const j = await x.json(),
-      was = sel?.g == 'p' && sel;
-    if (noteT) return;
-    readNotes(j, true);
-    notesOk = true;
-    if (was) pick(pins.find((p) => p.x == was.x && p.y == was.y) || null);
-    pastOnes();
-    filter(true);
-  } catch {}
+function readNotes({ seen: history, pins: rows }) {
+  for (const [n, w, x, y, t, letter, ic] of history.slice(-300)) {
+    if (!n) continue;
+    const existing = seen.get(n);
+    if (existing) existing.w |= w & 3;
+    else seen.set(n, {
+      n, w: w & 3, x, y, t: t >>> 0,
+      let: typeof letter === 'string' ? letter.slice(0, 2) : '',
+      ic: P0[ic] ? ic : '',
+    });
+  }
+  const previous = new Map(pins.map((p) => [p.pinId, p]));
+  pins.length = 0;
+  for (const [n, x, y, id] of rows) {
+    const pin = pinOf(n || i18n.tr('Pin'), x, y, id);
+    pins.push(Object.assign(previous.get(id) || {}, pin));
+  }
+  if (sel?.g === 'p' && !pins.includes(sel)) pick(null);
+  pastOnes();
+  filter(true);
+  panel();
 }
-function saveNotes() {
-  clearTimeout(noteT);
-  noteT = setTimeout(async () => {
-    try {
-      if (!notesOk) {
-        const x = await fetch('/notes', { signal: AbortSignal.timeout(4000) });
-        const mine = [...pins];
-        readNotes(await x.json(), true);
-        pins.push(...mine);
-        notesOk = true;
-      }
-      const x = await fetch('/notes', {
-        method: 'POST',
-        headers: { 'X-Leonida': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          seen: [...seen.values()]
-            .slice(-300)
-            .map((e) => [e.n, e.w, Math.round(e.x * 10) / 10, Math.round(e.y * 10) / 10, e.t, e.let, e.ic]),
-          pins: pins.map((p) => [p.n, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]),
-        }),
-        signal: AbortSignal.timeout(6000),
-      });
-      if (!(await x.json()).ok) throw 0;
-    } catch {
-      say('Could not save that on the PS5.', 'bad');
-    }
-    noteT = 0;
-  }, 700);
+const noteStore = mapProgress.notes({ update: readNotes, error: progressError, maxBytes: notesMax });
+let lastRefresh = 0;
+function refreshProgress() {
+  lastRefresh = Date.now();
+  markStore.refresh();
+  return noteStore.refresh();
 }
 function pastOnes() {
   const now = new Set(live.filter((p) => p.g == 'm').map((p) => p.n));
   for (const n of [...olds.keys()]) if (now.has(n) || !seen.has(n)) olds.delete(n);
   for (const e of seen.values())
-    if (!now.has(e.n) && !olds.has(e.n)) {
-      const p = {
+    if (!now.has(e.n)) {
+      const p = olds.get(e.n) || {};
+      Object.assign(p, {
         k: 'old',
         g: 's',
         m: 0,
@@ -743,36 +936,55 @@ function pastOnes() {
         w: e.w,
         who: e.w == 3 ? 'Jason and Lucia' : NAME[e.w] || '',
         c: 'Seen before',
-        low: (e.n + ' seen before').toLowerCase(),
-      };
+        low: (
+          i18n.searchText(e.n) +
+          ' ' +
+          i18n.searchText('Seen before') +
+          ' ' +
+          i18n.searchText(e.w == 3 ? 'Jason and Lucia' : NAME[e.w] || '')
+        ).toLowerCase(),
+      });
       olds.set(e.n, p);
     }
 }
 function pinIt() {
   if (sel.g == 'p') {
-    pins.splice(pins.indexOf(sel), 1);
+    const index = pins.indexOf(sel);
+    if (index < 0 || !noteStore.change({ remove: sel.pinId })) return;
+    pins.splice(index, 1);
     pick(null);
-    say('Pin removed.');
+    noteStore.flush().then((saved) => {
+      if (saved) say('Pin removed.');
+    });
   } else {
     let i = 1;
-    while (pins.some((p) => p.n == 'Pin ' + i)) i++;
-    const p = pinOf('Pin ' + i, sel.x, sel.y);
+    const prefix = i18n.tr('Pin') + ' ';
+    while (pins.some((p) => p.n === prefix + i)) i++;
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(3)), (w) => w.toString(16).padStart(8, '0')).join('');
+    const p = pinOf(prefix + i, oneDecimal(sel.x), oneDecimal(sel.y), id);
+    if (!noteStore.change({ add: [p.n, p.x, p.y, id] })) return;
     pins.push(p);
     pick(p);
     $('pn').focus();
     $('pn').select();
   }
-  saveNotes();
   filter(true);
 }
 $('pn').oninput = () => {
   if (sel?.g != 'p') return;
-  sel.n = $('pn').value.trim() || 'Pin';
-  sel.low = sel.n.toLowerCase() + ' my pin';
-  if (sel.el) row(sel);
+  const name = $('pn').value.trim() || i18n.tr('Pin');
+  if (name === sel.n) return;
+  if (!noteStore.change({ rename: sel.pinId, name })) {
+    $('pn').value = sel.n;
+    return;
+  }
+  sel.n = name;
+  sel.low = pinSearch(name);
+  if ($('q').value || F.sort === 'name') filter(true);
+  else if (sel.el) row(sel);
   draw();
-  saveNotes();
 };
+$('pn').onblur = () => noteStore.flush();
 $('pn').onkeydown = (e) => {
   if (e.key == 'Enter') $('go').focus();
 };
@@ -784,39 +996,45 @@ document.querySelectorAll('[data-w]').forEach(
     }),
 );
 /* map layers on the Missions tab, and one press to the nearest useful place */
-for (const [c, n, ic] of GROUPS.slice(0, 6)) {
-  const b = document.createElement('button'),
-    i = document.createElement('i'),
-    t = document.createElement('span');
-  i.innerHTML = art(ic);
-  i.style.background = c;
-  t.textContent = n;
-  b.title = n;
-  b.append(i, t);
-  const set = () => b.setAttribute('aria-pressed', !F.off.includes(c));
-  set();
-  b.onclick = () => {
-    F.off = F.off.includes(c) ? F.off.filter((o) => o != c) : [...F.off, c];
+function buildChips() {
+  $('lay').replaceChildren();
+  for (const [c, n, ic] of GROUPS.slice(0, 6)) {
+    const b = document.createElement('button'),
+      i = document.createElement('i'),
+      t = document.createElement('span');
+    i.innerHTML = art(ic);
+    i.style.background = c;
+    t.textContent = i18n.tr(n);
+    b.title = i18n.tr(n);
+    b.append(i, t);
+    const set = () => b.setAttribute('aria-pressed', !F.off.includes(c));
     set();
-    filter(true);
-  };
-  $('lay').append(b);
+    b.onclick = () => {
+      F.off = F.off.includes(c) ? F.off.filter((o) => o != c) : [...F.off, c];
+      set();
+      filter(true);
+    };
+    $('lay').append(b);
+  }
+  const head = $('quickn').firstElementChild;
+  $('quickn').replaceChildren(head);
+  for (const [n, ic, cat] of [
+    ['Gas', 'pump', 'Gas Stations'],
+    ['Repair', 'spray', "Pay 'n' Sprays"],
+    ['Guns', 'gun', 'Gun Stores'],
+    ['Clothes', 'shirt', 'Clothing Stores'],
+    ['Food', 'food', 'Food & Drink'],
+    ['Mods', 'wrench', 'Mod Shops'],
+  ]) {
+    const b = document.createElement('button');
+    b.innerHTML = art(ic);
+    b.append(i18n.tr(n, 'chip'));
+    b.setAttribute('aria-label', i18n.tr('Nearest') + ': ' + i18n.trCat(cat));
+    b.onclick = () => pick(closest(all.filter((p) => p.k == 'places' && p.c == cat)), true);
+    $('quickn').append(b);
+  }
 }
-for (const [n, ic, cat] of [
-  ['Gas', 'pump', 'Gas Stations'],
-  ['Repair', 'spray', "Pay 'n' Sprays"],
-  ['Guns', 'gun', 'Gun Stores'],
-  ['Clothes', 'shirt', 'Clothing Stores'],
-  ['Food', 'food', 'Food & Drink'],
-  ['Mods', 'wrench', 'Mod Shops'],
-]) {
-  const b = document.createElement('button');
-  b.innerHTML = art(ic);
-  b.append(n);
-  b.setAttribute('aria-label', 'Show the nearest: ' + cat);
-  b.onclick = () => pick(closest(all.filter((p) => p.k == 'places' && p.c == cat)), true);
-  $('quickn').append(b);
-}
+buildChips();
 /* console */
 const HELP = {
   start: ['Connecting to the PS5…', ''],
@@ -869,12 +1087,12 @@ function panel() {
     off = !!need || n == 'ready';
   const st =
     n == 'pause'
-      ? [SPIN, 'Waiting for the game world…']
+      ? [SPIN, i18n.tr('Waiting for the game world…')]
       : n == 'start' || n == 'loading'
-        ? [SPIN, h[0]]
+        ? [SPIN, i18n.tr(h[0])]
         : !need
-          ? [icon('ok'), as ? 'Playing as ' + NAME[as] : 'Connected to GTA VI']
-          : [n == 'connect' || n == 'late' || n == 'version' || n == 'old' ? icon('bad') : '', h[0]];
+          ? [icon('ok'), as ? i18n.playingAs(as) : i18n.tr('Connected to GTA VI')]
+          : [n == 'connect' || n == 'late' || n == 'version' || n == 'old' ? icon('bad') : '', i18n.tr(h[0])];
   if (stKey != st[1]) {
     stKey = st[1];
     $('st').innerHTML = st[0];
@@ -882,12 +1100,12 @@ function panel() {
   }
   $('setup').hidden = !h || n == 'start';
   $('quick').hidden = !!h;
-  if (h) $('help').textContent = h[1];
+  if (h) $('help').textContent = i18n.tr(h[1]);
   const at = AT[n];
   $('steps').hidden = at == null;
-  if (at != null && stepKey != n) {
-    stepKey = n;
-    $('steps').innerHTML = STEPS.map((t, i) => (i < at ? t : TODO[i]))
+  if (at != null && stepKey != n + i18n.lang) {
+    stepKey = n + i18n.lang;
+    $('steps').innerHTML = STEPS.map((t, i) => i18n.tr(i < at ? t : TODO[i]))
       .map(
         (t, i) =>
           `<li class="${i < at ? 'done' : i == at ? 'now' : ''}">${i < at ? icon('ok') : i > at ? icon('o') : n == 'late' || n == 'version' || n == 'old' ? icon('bad') : n == 'menu' || n == 'allow' ? icon('o') : SPIN}<span>${t}</span></li>`,
@@ -900,8 +1118,8 @@ function panel() {
   face(
     $('load'),
     busy == '/menu' || n == 'loading' ? 'busy' : '',
-    n == 'late' ? 'Try again' : 'Load the menu',
-    'Loading the menu…',
+    i18n.tr(n == 'late' ? 'Try again' : 'Load the menu'),
+    i18n.tr('Loading the menu…'),
   );
   document.querySelectorAll('[data-a]').forEach((b) => {
     b.disabled = !!busy || off;
@@ -918,22 +1136,22 @@ function panel() {
   face(
     $('go'),
     going ? 'busy' : sel && sel.done > Date.now() ? 'ok' : '',
-    sel && sel.done > Date.now() ? 'Arrived' : 'Teleport',
-    'On the way…',
+    i18n.tr(sel && sel.done > Date.now() ? 'Arrived' : 'Teleport'),
+    i18n.tr('On the way…'),
   );
   $('me').disabled = !me;
   if (sel) {
     const d = about(sel),
       k = (sel.ic || sel.let || '') + sel.c + (sel.m & 1) + (sel.g || '');
+    $('sn').textContent = displayName(sel);
     $('sa').textContent = d;
     $('sa').hidden = !d;
     if ($('si').k != k) {
       $('si').k = k;
       $('si').replaceChildren(sel.k ? sign(sel) : sign({ ic: 'pin' }));
     }
-    let t = sel.c;
-    if (me) t += ' · ' + far(dist(sel, me)) + ' away';
-    if (!sel.k && !me) t = sel.c;
+    let t = sel.k ? trPlaceCat(sel) : i18n.tr(sel.c);
+    if (me) t += ' · ' + i18n.away(dist(sel, me));
     $('sd').textContent = t;
     const pin = sel.g == 'p',
       pt = !sel.k;
@@ -944,7 +1162,7 @@ function panel() {
       $(i).hidden = !real(sel) && !(b == 1 && (pin || pt));
       $(i).setAttribute('aria-pressed', !!(sel.m & b) || (b == 1 && pin));
     }
-    const sl = pin ? 'Remove this pin' : pt ? 'Save as a pin' : 'Star';
+    const sl = i18n.tr(pin ? 'Remove this pin' : pt ? 'Save as a pin' : 'Star');
     if ($('star').title != sl) {
       $('star').title = sl;
       $('star').setAttribute('aria-label', sl);
@@ -967,7 +1185,8 @@ function hud(j) {
   if (s != null) {
     [...$('stars').children].forEach((e, i) => e.classList.toggle('on', i < s));
     $('stars').classList.toggle('new', s > wasStars);
-    if (s != wasStars || !$('stars').title) $('stars').title = s ? s + ' of 6 stars' : 'Not wanted';
+    const stitle = i18n.wantedStars(s);
+    if (s != wasStars || $('stars').title !== stitle) $('stars').title = stitle;
     $('stars').setAttribute('aria-label', $('stars').title);
     wasStars = s;
   }
@@ -975,7 +1194,7 @@ function hud(j) {
   if (t) $('time').textContent = t.map((x) => String(x).padStart(2, '0')).join(':');
 }
 function face(b, p, t, wait) {
-  const k = p + t;
+  const k = p + t + wait;
   if (b.k == k) return;
   b.k = k;
   b.innerHTML = p == 'busy' ? SPIN : p ? icon('ok') : '';
@@ -983,10 +1202,10 @@ function face(b, p, t, wait) {
 }
 function say(t, k = 'ok', back) {
   $('msg').innerHTML = icon(k);
-  $('msg').append(t);
+  $('msg').append(i18n.trMsg(t));
   if (back) {
     const b = document.createElement('button');
-    b.textContent = 'Go back';
+    b.textContent = i18n.tr('Go back');
     b.onclick = async () => {
       b.disabled = true;
       if (await send(`/go?x=${back.x.toFixed(2)}&y=${back.y.toFixed(2)}`))
@@ -1061,7 +1280,11 @@ function arrive() {
       trip = null;
       if (t.p) t.p.done = Date.now() + 3000;
       say(
-        t.p?.g == 'o' ? 'Arrived at the objective.' : t.p?.k ? 'Arrived at ' + t.p.n + '.' : 'Arrived.',
+        t.p?.g == 'o'
+          ? 'Arrived at the objective.'
+          : t.p?.k
+            ? i18n.arrivedAt(displayName(t.p))
+            : 'Arrived.',
         'ok',
         t.from && dist(t.from, me) > 120 ? t.from : null,
       );
@@ -1094,7 +1317,7 @@ async function poll() {
       loadT = 0;
       late = true;
     }
-    if (!marksOk || had == 'connect') marks();
+    if (!document.hidden && (had === 'connect' || Date.now() - lastRefresh >= 15000)) refreshProgress();
     hud(j);
     trainer.isThere = !!j.trainer;
     me = j.pos && { x: j.pos[0], y: j.pos[1], h: j.pos[3] };
@@ -1192,7 +1415,7 @@ async function pollLive() {
         readDots(got.marks);
         const pl = got.marks.find((m) => m[1] == 0xd2cb22a7)?.[5];
         as = pl == 'Jason' ? 1 : pl == 'Lucia' ? 2 : pl ? 0 : as;
-        let learned = false;
+        const learned = [];
         for (const [h, ic, f, x1, y1, nm, lab] of got.marks) {
           const t =
             I[ic] ||
@@ -1236,6 +1459,10 @@ async function pollLive() {
             way: !!(f & 2),
             gone: false,
           });
+          p.what =
+            own && t[1] != 'Objective' && t[1] != 'Waypoint' && own.toLowerCase() != t[1].toLowerCase()
+              ? t[1]
+              : '';
           p.c = KIND[g] + what + (f & 2 && g != 'w' ? ', your waypoint' : '');
           p.t = lab || 0;
           p.ic = g == 'o' ? 'flag' : t[2];
@@ -1248,20 +1475,29 @@ async function pollLive() {
           ]
             .filter(Boolean)
             .join(', ');
-          p.low = (p.n + ' ' + p.c + ' ' + (told.get(p.t) || '')).toLowerCase();
+          p.low = (
+            i18n.searchText(p.n) +
+            ' ' +
+            i18n.searchText(p.who) +
+            ' ' +
+            p.c +
+            ' ' +
+            trPlaceCat(p, 'ru') +
+            ' ' +
+            trPlaceCat(p, 'uk') +
+            ' ' +
+            (told.get(p.t) || '')
+          ).toLowerCase();
           p.w = as;
           if (g == 'm' && own) {
             const e = seen.get(own);
-            if (!e) {
-              seen.set(own, { n: own, w: as, x: x1, y: y1, t: p.t, let: p.let, ic: p.ic });
-              learned = true;
-            } else {
-              if ((e.w | as) != e.w) {
-                e.w |= as;
-                learned = true;
-              }
-              p.w = e.w;
+            if (!e || (e.w | as) !== e.w) {
+              const entry = e || { n: own, w: 0, x: x1, y: y1, t: p.t, let: p.let, ic: p.ic };
+              entry.w |= as;
+              seen.set(own, entry);
+              learned.push([entry.n, entry.w, oneDecimal(entry.x), oneDecimal(entry.y), entry.t, entry.let, entry.ic]);
             }
+            p.w = seen.get(own).w;
           }
           ask(p);
           next.push(p);
@@ -1278,7 +1514,7 @@ async function pollLive() {
         next.forEach((p) => (p.was = p.g));
         live = next;
         pastOnes();
-        if (learned && notesOk) saveNotes();
+        if (learned.length) noteStore.change({ seen: learned });
         const k =
           live.map((p) => [p.h, p.icon, p.n, p.c, Math.round(p.x / 20), Math.round(p.y / 20), p.w]).join() +
           olds.size;
@@ -1301,8 +1537,8 @@ async function pollLive() {
             o
               ? 'New objective on your map.'
               : fresh.length == 1
-                ? 'New mission: ' + fresh[0].n + '.'
-                : fresh.length + ' new missions on your map.',
+                ? i18n.newMission(displayName(fresh[0]))
+                : i18n.newMissions(fresh.length),
           );
         }
       }
@@ -1334,14 +1570,13 @@ function moved2() {
   }
   if (!rowAt || dist(me, rowAt) > 25) {
     rowAt = me;
-    for (const p of shown.slice(0, limit)) if (p.el) p.sub.textContent = under(p);
+    for (const p of renderedItems) setText(rowCache.get(p).sub, under(p));
   }
 }
+window.addEventListener('pagehide', () => noteStore.flush());
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    marks();
-    loadNotes();
-  }
+  if (document.hidden) noteStore.flush();
+  else refreshProgress();
 });
 /* map: game units; tile level z has 2^(z-5) pixels a unit, its corner at -16384, 16384 */
 const cv = $('map'),
@@ -1489,16 +1724,19 @@ function place() {
       icons.add(p);
     }
 }
+let seaColor = '';
+function readSeaColor() {
+  seaColor = getComputedStyle(document.documentElement).getPropertyValue('--sea').trim() || '#2f90b0';
+}
 function draw() {
   if (!frame)
     frame = requestAnimationFrame(() => {
       frame = 0;
-      const c = getComputedStyle(document.documentElement),
-        g = (n) => c.getPropertyValue(n).trim(),
-        d = devicePixelRatio || 1,
+      if (!seaColor) readSeaColor();
+      const d = devicePixelRatio || 1,
         acc = '#e0255c';
       cx.setTransform(d, 0, 0, d, 0, 0);
-      cx.fillStyle = g('--sea');
+      cx.fillStyle = seaColor;
       cx.fillRect(0, 0, W, H);
       if (tiles) land(d);
       place();
@@ -1603,11 +1841,12 @@ function draw() {
           const X = sx(p.x) + (p.g ? (p == sel ? 27 : 20) : p == sel ? 20 : icons.has(p) ? IR + 4 : r + 5),
             Y = sy(p.y) + 4;
           if (X < 0 || Y < 0 || X > W || Y > H) continue;
-          const w = cx.measureText(p.n).width + 12;
+          const lbl = displayName(p);
+          const w = cx.measureText(lbl).width + 12;
           if (used.some((u) => Math.abs(u[1] - Y) < 17 && X < u[0] + u[2] && u[0] < X + w)) continue;
           used.push([X, Y, w]);
-          cx.strokeText(p.n, X, Y);
-          cx.fillText(p.n, X, Y);
+          cx.strokeText(lbl, X, Y);
+          cx.fillText(lbl, X, Y);
         }
       }
       if (sel) {
@@ -1651,7 +1890,10 @@ function size() {
   draw();
 }
 new ResizeObserver(size).observe(cv);
-matchMedia('(prefers-color-scheme:dark)').addEventListener('change', draw);
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => {
+  readSeaColor();
+  draw();
+});
 document.fonts.ready.then(draw);
 function hold() {
   v.x = Math.max(-14000, Math.min(14000, v.x));
@@ -1779,9 +2021,48 @@ cv.onpointercancel = (e) => P.delete(e.pointerId);
 cv.onpointerup = (e) => {
   if (P.delete(e.pointerId) && !P.size && moved <= 6) hit(e.offsetX, e.offsetY);
 };
+function relocalize() {
+  i18n.applyStatic();
+  for (const p of all) if (p.unnamed) p.n = i18n.tr('Unnamed place');
+  for (const p of live) {
+    p.low = (
+      i18n.searchText(p.n) +
+      ' ' +
+      i18n.searchText(p.who) +
+      ' ' +
+      p.c +
+      ' ' +
+      trPlaceCat(p, 'ru') +
+      ' ' +
+      trPlaceCat(p, 'uk') +
+      ' ' +
+      (told.get(p.t) || '')
+    ).toLowerCase();
+  }
+  if (!$('stars').hidden) {
+    const stitle = i18n.wantedStars(wasStars);
+    $('stars').title = stitle;
+    $('stars').setAttribute('aria-label', stitle);
+  }
+  progRows = null;
+  stKey = '';
+  stepKey = '';
+  buildChips();
+  if (!$('filt').hidden) catList();
+  filter(true);
+  panel();
+  trainer.relocalize();
+  draw();
+}
+$('lang').onchange = () => {
+  i18n.setLang($('lang').value);
+  relocalize();
+};
 function start() {
+  i18n.applyStatic();
+  buildChips();
   filter();
   panel();
   poll();
-  loadNotes().then(pollLive);
+  refreshProgress().then(pollLive);
 }

@@ -2,6 +2,10 @@
 
 A live GTA VI map and trainer for a jailbroken PS5, in your browser. Works well on both phone and PC. By [ReSo72](https://github.com/ReSo72).
 
+The current source includes **English**, **Русский**, and **Українська**. Language is auto-detected from your browser (`ru` / `uk` → matching locale, others → English) and can be switched live under the title. Search on the map and trainer works across all three languages.
+
+**Build compatibility.** The prebuilt `ps5/leonida-map.elf` in this checkout must be rebuilt from source to include the new page and progress v2 service together. See [build and data flow](docs/PIPELINE.md).
+
 ![The map on a PC](docs/map.png)
 
 | Map on a phone | Trainer on a phone |
@@ -78,6 +82,12 @@ of OpenLeonidaMenu, by James St-Pierre and contributors. Up to version 1.1.1 thi
 You can replace that one with the normal version.
 
 ## Build it
+
+Run `make page` to generate the HTML and matching catalogue headers with Python 3.10 or later.
+`make check-page` compares the generated HTML to the sources. To check a file with an embedded page,
+use `make check-page PAGE_FILE=ps5/leonida-map.elf`. This checks HTML only and leaves the file unchanged.
+
+`make test` runs the [host tests](docs/PIPELINE.md#verification) with a POSIX C compiler, Node.js 22 or later and Chrome or Chromium.
 
 With the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) in `/opt/ps5-payload-sdk`, run `make`. The page is in
 `web/`, the server that runs on the PS5 in `src/`.
